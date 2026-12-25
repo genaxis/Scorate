@@ -76,6 +76,7 @@ class Preferences extends ChangeNotifier {
   }
   String get lang => values['lang'] ?? 'ru';
   String get mode => values['mode'] ?? 'dark';
+  bool get startOnDashboard => values['startPage'] == 'dashboard';
   int get undoSeconds =>
       (int.tryParse(values['undoSeconds'] ?? '') ?? 10).clamp(1, 60);
   bool get list => values['view'] == 'list';
@@ -347,6 +348,15 @@ class Settings extends StatelessWidget {
           'ru': 'Русский',
           'en': 'English',
         }),
+        option(
+          t('Экран при запуске', 'Startup screen'),
+          'startPage',
+          prefs.startOnDashboard ? 'dashboard' : 'library',
+          {
+            'library': t('Библиотека', 'Library'),
+            'dashboard': t('Главная', 'Home'),
+          },
+        ),
         ListTile(
           contentPadding: EdgeInsets.zero,
           title: Text(t('Акцентный цвет', 'Accent colour')),

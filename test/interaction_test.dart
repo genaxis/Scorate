@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:scorate/dashboard.dart';
 import 'package:scorate/library.dart';
 import 'package:scorate/main.dart';
 import 'package:scorate/preferences.dart';
@@ -179,6 +180,7 @@ void main() {
 
     for (final (label, heading) in [
       ('Обзор', 'Обзор каталогов'),
+      ('Главная', 'Сводка библиотеки'),
       ('Статистика', 'Статистика библиотеки'),
       ('Настройки', 'Параметры приложения'),
       ('Библиотека', 'Поиск по библиотеке'),
@@ -321,6 +323,47 @@ void main() {
       expect(db.find(film.id)?.score, 9);
       expect(db.find(series.id)?.notes, series.notes);
       expect(db.history(film.id), hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'Dashboard startup, planned pick and Continue link use library data',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final db = Library(sqlite3.openInMemory());
+      addTearDown(db.db.dispose);
+      final prefs = Preferences(db);
+      addTearDown(prefs.dispose);
+      prefs.set('startPage', 'dashboard');
+      db.save(Entry(title: 'Посмотреть позже'));
+      db.save(Entry(title: 'Смотрю сериал', status: 1, total: 10, progress: 5));
+      db.save(
+        Entry(title: 'Смотрю снова', status: 5, score: 9, favorite: true),
+      );
+      db.save(Entry(title: 'Закончил книгу', status: 2, score: 7));
+      await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dashboard), findsOneWidget);
+      expect(find.text('8.0'), findsOneWidget);
+
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Выбрать случайно'));
+      await tap(find.text('Открыть запись'));
+      expect(find.text('Посмотреть позже'), findsOneWidget);
+      await tap(find.byType(BackButton));
+
+      await tap(find.text('Показать в библиотеке').first);
+      expect(find.text('В процессе или повторно'), findsOneWidget);
+      expect(find.text('Смотрю сериал'), findsOneWidget);
+      expect(find.text('Смотрю снова'), findsOneWidget);
+      expect(find.text('Посмотреть позже'), findsNothing);
+      expect(find.text('Закончил книгу'), findsNothing);
     },
   );
 }

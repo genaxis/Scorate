@@ -10,6 +10,7 @@ import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 import 'editor.dart';
 import 'entry_details.dart';
+import 'dashboard.dart';
 import 'preferences.dart';
 import 'catalog.dart';
 import 'batch.dart';
@@ -150,10 +151,11 @@ class _ScorateState extends State<Scorate> {
 }
 
 class Filters {
+  static const continuing = -2;
   bool favorite = false;
   int status = -1, sort = 0;
   final tags = <String>{};
-  bool get active => favorite || status >= 0 || tags.isNotEmpty;
+  bool get active => favorite || status != -1 || tags.isNotEmpty;
   void clear() {
     favorite = false;
     status = -1;
@@ -167,7 +169,8 @@ class Filters {
           (e) =>
               (category < 0 || category == e.category) &&
               (!favorite || e.favorite) &&
-              (status < 0 || e.status == status) &&
+              (status == -1 ||
+                  (status == continuing ? e.inProgress : e.status == status)) &&
               (tags.isEmpty || e.tagSet.containsAll(tags)) &&
               '${e.title} ${e.genres} ${e.credits} ${e.tags} ${e.year} ${e.notes}'
                   .toLowerCase()
@@ -197,13 +200,15 @@ class Home extends StatefulWidget {
 }
 
 class _HomeState extends State<Home> {
+  static const dashboardPage = 4;
   late final db = widget.library;
   late final snapshots = Snapshots(widget.folder);
   late List<Entry> items = db.all();
   final filters = Filters();
   final selectedIds = <String>{};
   bool selecting = false;
-  int page = 0, category = -1;
+  late int page = prefs.startOnDashboard ? dashboardPage : 0;
+  int category = -1;
   final search = TextEditingController();
   final searchFocus = FocusNode();
   final scroll = ScrollController();
@@ -290,7 +295,22 @@ class _HomeState extends State<Home> {
     });
   }
 
+  void openLibrary({int status = -1, bool favorite = false}) {
+    resetScroll();
+    setState(() {
+      page = 0;
+      category = -1;
+      search.clear();
+      filters
+        ..clear()
+        ..sort = 0
+        ..status = status
+        ..favorite = favorite;
+    });
+  }
+
   Future<void> edit([Entry? entry, Hit? hit]) async {
+    final fromDashboard = page == dashboardPage;
     final result = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
@@ -298,15 +318,15 @@ class _HomeState extends State<Home> {
         entry ??
             Entry(
               title: '',
-              category: category < 0 ? 0 : category,
-              status: filters.status < 0 ? 0 : filters.status,
-              favorite: filters.favorite,
-              tags: filters.tags.join(', '),
+              category: fromDashboard || category < 0 ? 0 : category,
+              status: fromDashboard || filters.status < 0 ? 0 : filters.status,
+              favorite: !fromDashboard && filters.favorite,
+              tags: fromDashboard ? '' : filters.tags.join(', '),
             ),
         db,
         prefs,
         hit: hit,
-        mixed: entry == null && category < 0,
+        mixed: entry == null && (fromDashboard || category < 0),
         onDelete: entry == null
             ? null
             : () {
@@ -317,7 +337,7 @@ class _HomeState extends State<Home> {
     );
     if (result == true && mounted) {
       reload();
-      if (entry == null) {
+      if (entry == null && !fromDashboard) {
         filters.clear();
         navigate(0, category);
       }
@@ -428,6 +448,15 @@ class _HomeState extends State<Home> {
     if (mounted) reload();
   }
 
+  String statusLabel(int status) => switch (status) {
+    -1 => context.tr('Все статусы', 'All statuses'),
+    Filters.continuing => context.tr(
+      'В процессе или повторно',
+      'In progress or revisiting',
+    ),
+    _ => context.states[status],
+  };
+
   void filterDialog() {
     final t = context.tr;
     final tags = items.expand((e) => e.tagSet).toSet().toList()..sort();
@@ -453,15 +482,12 @@ class _HomeState extends State<Home> {
                   isExpanded: true,
                   value: status,
                   items: [
-                    for (int i = -1; i < statuses.length; i++)
-                      DropdownMenuItem(
-                        value: i,
-                        child: Text(
-                          i < 0
-                              ? t('Все статусы', 'All statuses')
-                              : c.states[i],
-                        ),
-                      ),
+                    for (final i in [
+                      -1,
+                      Filters.continuing,
+                      ...List.generate(statuses.length, (i) => i),
+                    ])
+                      DropdownMenuItem(value: i, child: Text(statusLabel(i))),
                   ],
                   onChanged: (v) => update(() => status = v!),
                 ),
@@ -531,12 +557,14 @@ class _HomeState extends State<Home> {
       t('Обзор', 'Discover'),
       t('Статистика', 'Statistics'),
       t('Настройки', 'Settings'),
+      t('Главная', 'Home'),
     ];
     const icons = [
       Icons.collections_bookmark_outlined,
       Icons.explore_outlined,
       Icons.bar_chart_outlined,
       Icons.settings_outlined,
+      Icons.home_outlined,
     ];
     final scheme = Theme.of(context).colorScheme;
     Widget destination(int i) {
@@ -559,7 +587,7 @@ class _HomeState extends State<Home> {
               spacing: 8,
               children: [
                 if (narrow) Icon(icons[i], size: 19),
-                if (!narrow || selected)
+                if (!narrow)
                   Flexible(
                     child: Text(
                       labels[i],
@@ -588,7 +616,7 @@ class _HomeState extends State<Home> {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              for (int i = 0; i < labels.length; i++)
+              for (final i in [dashboardPage, 0, 1, 2, 3])
                 Flexible(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -861,7 +889,7 @@ class _HomeState extends State<Home> {
     ];
     final active = [
       if (filters.favorite) t('Избранное', 'Favourites'),
-      if (filters.status >= 0) context.states[filters.status],
+      if (filters.status != -1) statusLabel(filters.status),
       ...filters.tags,
     ];
     return Column(
@@ -1203,7 +1231,7 @@ class _HomeState extends State<Home> {
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: switch (page) {
-            0 => 1320,
+            0 || dashboardPage => 1320,
             1 => 940,
             _ => 760,
           },
@@ -1218,7 +1246,7 @@ class _HomeState extends State<Home> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (page != 0) pageHeading(narrow),
+              if (page != 0 && page != dashboardPage) pageHeading(narrow),
               Expanded(
                 child: switch (page) {
                   1 => Catalog(items, edit),
@@ -1228,6 +1256,18 @@ class _HomeState extends State<Home> {
                     snapshots,
                     copying ? null : () => backup(manual: true),
                     failed,
+                  ),
+                  dashboardPage => Dashboard(
+                    items: items,
+                    ratingDates: db.ratingDates(),
+                    card: (entry) => card(entry, false),
+                    onOpen: showEntry,
+                    onAdd: () => edit(),
+                    onDiscover: () => navigate(1),
+                    onLibrary: openLibrary,
+                    onContinue: () => openLibrary(status: Filters.continuing),
+                    onFavourites: () => openLibrary(favorite: true),
+                    onStats: () => navigate(2),
                   ),
                   _ => library(narrow, size.width < 500),
                 },
@@ -1239,6 +1279,9 @@ class _HomeState extends State<Home> {
     );
     return CallbackShortcuts(
       bindings: {
+        if (page == 0 || page == dashboardPage)
+          const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
+              edit(),
         if (page == 0) ...{
           const SingleActivator(LogicalKeyboardKey.keyF, control: true): () {
             searchFocus.requestFocus();
@@ -1247,18 +1290,17 @@ class _HomeState extends State<Home> {
               extentOffset: search.text.length,
             );
           },
-          const SingleActivator(LogicalKeyboardKey.keyN, control: true): () =>
-              edit(),
           const SingleActivator(LogicalKeyboardKey.keyL, control: true):
               filterDialog,
         },
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i <= dashboardPage; i++)
           SingleActivator(
             [
               LogicalKeyboardKey.digit1,
               LogicalKeyboardKey.digit2,
               LogicalKeyboardKey.digit3,
               LogicalKeyboardKey.digit4,
+              LogicalKeyboardKey.digit5,
             ][i],
             control: true,
           ): () =>

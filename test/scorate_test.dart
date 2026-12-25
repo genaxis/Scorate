@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,38 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   configureStorage();
+  test('Legacy creation dates are inferred once and survive later edits', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    db.execute(
+      'CREATE TABLE entries(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,data TEXT NOT NULL,cover BLOB)',
+    );
+    db.execute('CREATE TABLE history(id TEXT,changed INTEGER,score REAL)');
+    final original = Entry(id: 'legacy', title: 'Старая запись', score: 8);
+    db.execute('INSERT INTO entries(id,updated,data) VALUES(?,?,?)', [
+      original.id,
+      400,
+      jsonEncode(original.fields),
+    ]);
+    db.execute('INSERT INTO history VALUES(?,?,?)', [original.id, 100, 8]);
+
+    final library = Library(db);
+    expect(library.find(original.id)?.created, 100);
+    library.save(Entry(id: original.id, title: 'Новое название', score: 8));
+    expect(library.find(original.id)?.created, 100);
+    expect(library.ratingDates(), {original.id: 100});
+
+    // An older executable can still add a record without the new column.
+    final rollbackEntry = Entry(id: 'rollback', title: 'После отката');
+    db.execute('INSERT INTO entries(id,updated,data) VALUES(?,?,?)', [
+      rollbackEntry.id,
+      500,
+      jsonEncode(rollbackEntry.fields),
+    ]);
+    final reopened = Library(db);
+    expect(reopened.find(original.id)?.created, 100);
+    expect(reopened.find(rollbackEntry.id)?.created, 500);
+  });
   test('Library survives reopening, updates, soft delete and backup', () {
     final dir = Directory.systemTemp.createTempSync('scorate-test');
     addTearDown(() => dir.deleteSync(recursive: true));

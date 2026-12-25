@@ -62,6 +62,7 @@ class Entry {
     this.favorite = false,
     this.criteria = const {},
     this.updated = 0,
+    this.created = 0,
   }) : id = id ?? const Uuid().v4();
   final String id,
       title,
@@ -77,9 +78,10 @@ class Entry {
       .map((s) => s.trim().toLowerCase())
       .where((s) => s.isNotEmpty)
       .toSet();
-  final int category, status, progress, total, updated;
+  final int category, status, progress, total, updated, created;
   final bool favorite;
   final double? score;
+  bool get inProgress => status == 1 || status == 5;
   final Map<String, List<double>> criteria;
   double? get calculated {
     double sum = 0, weight = 0;
@@ -112,6 +114,7 @@ class Entry {
     return Entry(
       id: row['id'],
       updated: row['updated'],
+      created: row['created'],
       title: m['title'],
       category: m['category'],
       status: m['status'],
@@ -137,23 +140,46 @@ class Library {
   final Database db;
   Library(this.db) {
     db.execute('PRAGMA busy_timeout=3000');
-    db.execute(
-      'CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,data TEXT NOT NULL,cover BLOB)',
-    );
-    db.execute(
-      'CREATE TABLE IF NOT EXISTS history(id TEXT,changed INTEGER,score REAL)',
-    );
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      db.execute('''CREATE TABLE IF NOT EXISTS entries(
+          id TEXT PRIMARY KEY,updated INTEGER NOT NULL,
+          deleted INTEGER NOT NULL DEFAULT 0,data TEXT NOT NULL,
+          cover BLOB,created INTEGER NOT NULL DEFAULT 0)''');
+      db.execute(
+        'CREATE TABLE IF NOT EXISTS history(id TEXT,changed INTEGER,score REAL)',
+      );
+      db.execute(
+        'CREATE INDEX IF NOT EXISTS history_entry_date ON history(id,changed)',
+      );
+      if (!db
+          .select('PRAGMA table_info(entries)')
+          .any((col) => col['name'] == 'created')) {
+        db.execute(
+          'ALTER TABLE entries ADD COLUMN created INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+      // Older versions only recorded the last update and rating history.
+      db.execute('''UPDATE entries SET created=min(updated,coalesce(
+          (SELECT min(changed) FROM history WHERE history.id=entries.id),updated
+        )) WHERE created=0''');
+      db.execute('COMMIT');
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
   }
   List<Entry> all() => db
       .select(
-        'SELECT id,updated,data FROM entries WHERE deleted=0 ORDER BY updated DESC',
+        'SELECT id,updated,created,data FROM entries WHERE deleted=0 ORDER BY updated DESC',
       )
       .map(Entry.read)
       .toList();
   Entry? find(String id) => db
-      .select('SELECT id,updated,data FROM entries WHERE id=? AND deleted=0', [
-        id,
-      ])
+      .select(
+        'SELECT id,updated,created,data FROM entries WHERE id=? AND deleted=0',
+        [id],
+      )
       .map(Entry.read)
       .firstOrNull;
   Uint8List? cover(String id) =>
@@ -162,6 +188,14 @@ class Library {
     'SELECT changed,score FROM history WHERE id=? ORDER BY changed DESC',
     [id],
   );
+  Map<String, int> ratingDates() => {
+    for (final row in db.select(
+      '''SELECT h.id,max(h.changed) AS rated FROM history h
+         JOIN entries e ON e.id=h.id WHERE e.deleted=0 AND h.score IS NOT NULL
+         GROUP BY h.id''',
+    ))
+      row['id'] as String: row['rated'] as int,
+  };
   void save(Entry item, {Uint8List? image, bool clear = false}) {
     final now = DateTime.now().toUtc().microsecondsSinceEpoch;
     db.execute('BEGIN IMMEDIATE');
@@ -178,10 +212,10 @@ class Library {
         ]);
       }
       db.execute(
-        '''INSERT INTO entries(id,updated,data,cover) VALUES(?,?,?,?)
+        '''INSERT INTO entries(id,updated,created,data,cover) VALUES(?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated=excluded.updated,deleted=0,
         cover=CASE WHEN ? THEN NULL ELSE coalesce(excluded.cover,entries.cover) END''',
-        [item.id, now, jsonEncode(item.fields), image, clear ? 1 : 0],
+        [item.id, now, now, jsonEncode(item.fields), image, clear ? 1 : 0],
       );
       db.execute('COMMIT');
     } catch (_) {
