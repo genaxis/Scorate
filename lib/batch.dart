@@ -227,13 +227,11 @@ class BatchDialog extends StatefulWidget {
   final Library library;
   final Snapshots snapshots;
   final Set<String> initialIds;
-  final ValueChanged<Set<String>> onSelectionChanged;
   const BatchDialog(
     this.library,
     this.snapshots, {
     super.key,
     required this.initialIds,
-    required this.onSelectionChanged,
   });
   @override
   State<BatchDialog> createState() => _BatchDialogState();
@@ -242,10 +240,9 @@ class BatchDialog extends StatefulWidget {
 class _BatchDialogState extends State<BatchDialog> {
   late final entries = widget.library.all();
   final selected = batchFields.toSet();
-  late Set<String> ids = entries
-      .map((e) => e.id)
-      .where(widget.initialIds.contains)
-      .toSet();
+  late final targets = entries
+      .where((entry) => widget.initialIds.contains(entry.id))
+      .toList();
   bool emptyOnly = true,
       working = false,
       backingUp = false,
@@ -262,10 +259,10 @@ class _BatchDialogState extends State<BatchDialog> {
   }
 
   Future<void> start() async {
-    if (working || selected.isEmpty || ids.isEmpty) return;
+    if (working || selected.isEmpty || targets.isEmpty) return;
     final run = BatchRun(
       widget.library,
-      entries.where((e) => ids.contains(e.id)).toList(),
+      targets,
       selected,
       emptyOnly,
       Localizations.localeOf(context).languageCode,
@@ -294,17 +291,6 @@ class _BatchDialogState extends State<BatchDialog> {
           backingUp = false;
         });
       }
-    }
-  }
-
-  Future<void> chooseEntries() async {
-    final result = await showDialog<Set<String>>(
-      context: context,
-      builder: (_) => EntryPicker(entries, ids),
-    );
-    if (mounted && result != null) {
-      setState(() => ids = result);
-      widget.onSelectionChanged(result);
     }
   }
 
@@ -346,30 +332,20 @@ class _BatchDialogState extends State<BatchDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                ids.length == entries.length
-                    ? '${t("Вся библиотека", "Entire library")} · ${entries.length}'
-                    : '${t("Выбрано", "Selected")} · ${ids.length} / ${entries.length}',
-                style: TextStyle(
-                  color: context.accent,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              OutlinedButton(
-                onPressed: chooseEntries,
-                child: Text(t('Выбрать записи', 'Select entries')),
-              ),
-            ],
+          Text(
+            targets.isNotEmpty && targets.length == entries.length
+                ? '${t("Вся библиотека", "Entire library")} · ${entries.length}'
+                : '${t("Выбрано", "Selected")} · ${targets.length} / ${entries.length}',
+            style: TextStyle(
+              color: context.accent,
+              fontWeight: FontWeight.w600,
+            ),
           ),
           const SizedBox(height: 8),
           Text(
             t(
-              'Выбор записей не зависит от фильтров библиотеки. В каталоги отправляются названия или идентификаторы выбранных произведений.',
-              'Selection is independent of library filters. Only selected titles or IDs are sent to catalogues.',
+              'Обновятся только отмеченные записи. Чтобы изменить выбор, вернись в библиотеку.',
+              'Only checked entries will be updated. Return to the Library to change the selection.',
             ),
           ),
           const Divider(height: 22),
@@ -650,7 +626,7 @@ class _BatchDialogState extends State<BatchDialog> {
             ),
           if (run == null)
             FilledButton(
-              onPressed: selected.isEmpty || ids.isEmpty ? null : start,
+              onPressed: selected.isEmpty || targets.isEmpty ? null : start,
               child: Text(t('Начать', 'Start')),
             ),
         ],

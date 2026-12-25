@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3, OpenMode;
 import 'library.dart';
+import 'appearance.dart';
 
 extension Language on BuildContext {
   String tr(String ru, String en) =>
@@ -675,7 +676,7 @@ class Settings extends StatelessWidget {
       children: [
         Expanded(child: Text(name)),
         DropdownButton<String>(
-          borderRadius: BorderRadius.zero,
+          borderRadius: controlRadius,
           value: value,
           items: [
             for (final e in labels.entries)

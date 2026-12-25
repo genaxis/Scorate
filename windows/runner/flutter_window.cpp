@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <cwchar>
 #include <commdlg.h>
 #include <flutter/method_channel.h>
 #include <flutter/standard_method_codec.h>
@@ -32,7 +33,8 @@ bool FlutterWindow::OnCreate() {
   flutter::MethodChannel<> files(flutter_controller_->engine()->messenger(),
       "scorate/files", &flutter::StandardMethodCodec::GetInstance());
   files.SetMethodCallHandler([this](const auto& call, auto result) {
-    if (call.method_name() != "cover") {
+    const bool save_png = call.method_name() == "saveTierPng";
+    if (!save_png && call.method_name() != "cover") {
       result->NotImplemented();
       return;
     }
@@ -40,12 +42,20 @@ bool FlutterWindow::OnCreate() {
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = GetHandle();
-    dialog.lpstrFilter = L"PNG, JPEG, WebP\0*.png;*.jpg;*.jpeg;*.webp\0\0";
+    dialog.lpstrFilter = save_png ? L"PNG\0*.png\0\0"
+                                 : L"PNG, JPEG, WebP\0*.png;*.jpg;*.jpeg;*.webp\0\0";
     dialog.lpstrFile = path;
     dialog.nMaxFile = _countof(path);
-    dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
-    if (GetOpenFileNameW(&dialog)) {
+    dialog.Flags = OFN_NOCHANGEDIR | OFN_EXPLORER |
+                   (save_png ? OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    if (save_png) {
+      wcscpy_s(path, L"Scorate-tier-list.png");
+      dialog.lpstrDefExt = L"png";
+    }
+    if (save_png ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog)) {
       result->Success(flutter::EncodableValue(Utf8FromUtf16(path)));
+    } else if (CommDlgExtendedError() != 0) {
+      result->Error("file_dialog", "Could not open the file dialog.");
     } else {
       result->Success();
     }

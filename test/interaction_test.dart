@@ -20,6 +20,9 @@ void main() {
   testWidgets('Undo countdown expires even under cursor and supports undo', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
     final library = Library(sqlite3.openInMemory());
     addTearDown(library.db.dispose);
     final prefs = Preferences(library);
@@ -45,6 +48,7 @@ void main() {
 
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer();
+    await tap(find.text('Редактирование'));
     Future<void> remove() async {
       await mouse.moveTo(Offset.zero);
       await tester.ensureVisible(find.text('Мой фильм'));
@@ -171,7 +175,8 @@ void main() {
     expect(settings.dy, lessThan(60));
     expect(library.dy, settings.dy);
     expect(library.dx, greaterThan(250));
-    expect(settings.dx, lessThan(1030));
+    final home = tester.getCenter(find.byTooltip('Главная'));
+    expect((home.dx + settings.dx) / 2, closeTo(640, 32));
     expect(find.text('Scorate'), findsNothing);
     expect(find.byIcon(Icons.auto_awesome), findsNothing);
     expect(find.text('Мой фильм'), findsOneWidget);
@@ -185,6 +190,7 @@ void main() {
       ('Каталог', 'Каталог'),
       ('Главная', 'Сводка библиотеки'),
       ('Статистика', 'Статистика библиотеки'),
+      ('Топы', 'Тир-листы и дуэли'),
       ('Настройки', 'Параметры приложения'),
       ('Библиотека', 'Поиск по библиотеке'),
     ]) {
@@ -294,7 +300,7 @@ void main() {
 
       expect(find.text('Автозаполнение'), findsNothing);
       expect(find.byType(Checkbox), findsNothing);
-      await tap('Выделение');
+      await tap('Редактирование');
       expect(find.byType(Checkbox), findsNWidgets(2));
       await tester.tap(find.byType(Checkbox).first);
       await tester.pumpAndSettle();
@@ -396,7 +402,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tap(find.text('Выделение'));
+      await tap(find.text('Редактирование'));
       await tap(find.text('Выбрать все'));
       await tap(find.text('В подборку'));
       await tap(find.text('Франшиза'));

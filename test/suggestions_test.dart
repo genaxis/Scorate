@@ -257,14 +257,11 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        await tap('Выделение');
-        await tap('Выбрать все');
+        await tap('Редактирование');
+        await tap('Twin');
+        await tap('Retry');
         await tap('Автозаполнение');
-        await tap('Выбрать записи');
-        await tap('Снять все');
-        await tap('Выбрать все');
-        await tap('Ignore');
-        await tap('Применить');
+        expect(find.text('Выбрать записи'), findsNothing);
         expect(find.text('Выбрано · 2 / 3'), findsOneWidget);
         await tap('Снять все');
         await tap('Год выпуска');

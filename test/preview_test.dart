@@ -63,7 +63,7 @@ void main() {
       find.byType(Scaffold),
       matchesGoldenFile('../.tools/library.png'),
     );
-    await tester.tap(find.text('Выделение'));
+    await tester.tap(find.text('Редактирование'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Выбрать все'));
     await tester.pumpAndSettle();
@@ -73,21 +73,17 @@ void main() {
       find.byType(AlertDialog),
       matchesGoldenFile('../.tools/batch.png'),
     );
-    await tester.tap(find.text('Выбрать записи'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Снять все').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Прибытие').last);
-    await tester.tap(find.text('Интерстеллар').last);
-    await tester.pumpAndSettle();
-    await expectLater(
-      find.byType(AlertDialog).last,
-      matchesGoldenFile('../.tools/selection.png'),
-    );
-    await tester.tap(find.text('Отмена').last);
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Отмена'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Снять выделение'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Прибытие'));
+    await tester.tap(find.text('Интерстеллар'));
+    await tester.pumpAndSettle();
+    await expectLater(
+      find.byType(Scaffold),
+      matchesGoldenFile('../.tools/selection.png'),
+    );
     await tester.tap(find.text('Настройки'));
     await tester.pumpAndSettle();
     await expectLater(

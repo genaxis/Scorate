@@ -447,7 +447,7 @@ class _EditorState extends State<Editor> {
     int value,
     ValueChanged<int> update,
   ) => DropdownButtonFormField<int>(
-    borderRadius: BorderRadius.zero,
+    borderRadius: controlRadius,
     key: ValueKey((label, value)),
     initialValue: value,
     isExpanded: true,

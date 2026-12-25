@@ -15,6 +15,8 @@ import 'collection_store.dart';
 import 'collections_page.dart';
 import 'statistics.dart';
 import 'appearance.dart';
+import 'rankings_page.dart';
+import 'rankings_store.dart';
 import 'preferences.dart';
 import 'catalog.dart';
 import 'batch.dart';
@@ -69,7 +71,7 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     outlineVariant: Color(dark ? 0xff3d4143 : 0xffd6d2c8),
   );
   final inputBorder = OutlineInputBorder(
-    borderRadius: BorderRadius.zero,
+    borderRadius: controlRadius,
     borderSide: BorderSide(color: scheme.outlineVariant),
   );
   final overlay = WidgetStateProperty.resolveWith<Color?>((states) {
@@ -78,7 +80,7 @@ ThemeData design(Brightness brightness, {Color? accent}) {
       return scheme.onSurface.withValues(alpha: .09);
     }
     if (states.contains(WidgetState.hovered)) {
-      return Colors.transparent;
+      return scheme.onSurface.withValues(alpha: .025);
     }
     if (states.contains(WidgetState.focused)) {
       return scheme.primary.withValues(alpha: .13);
@@ -88,8 +90,19 @@ ThemeData design(Brightness brightness, {Color? accent}) {
   final controls = ButtonStyle(
     shape: const WidgetStatePropertyAll(controlShape),
     overlayColor: overlay,
-    animationDuration: const Duration(milliseconds: 100),
+    animationDuration: const Duration(milliseconds: 160),
   );
+  final outline = WidgetStateProperty.resolveWith<BorderSide?>((states) {
+    if (states.contains(WidgetState.disabled)) return null;
+    return BorderSide(
+      color: states.contains(WidgetState.hovered)
+          ? Color.alphaBlend(
+              scheme.onSurface.withValues(alpha: .18),
+              scheme.outlineVariant,
+            )
+          : scheme.outlineVariant,
+    );
+  });
   return ThemeData(
     colorScheme: scheme,
     brightness: brightness,
@@ -116,6 +129,7 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: controls.copyWith(
         minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
+        side: outline,
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
@@ -267,13 +281,15 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   static const dashboardPage = 4;
   static const collectionsPage = 5;
+  static const rankingsPage = 6;
   late final db = widget.library;
   late final collections = CollectionStore(db.db);
+  late final rankings = RankingsStore(db.db);
   late final snapshots = Snapshots(widget.folder);
   late List<Entry> items = db.all();
   final filters = Filters();
   final selectedIds = <String>{};
-  bool selecting = false;
+  bool editingLibrary = false;
   late int page = prefs.startOnDashboard ? dashboardPage : 0;
   int category = -1;
   final search = TextEditingController();
@@ -344,7 +360,7 @@ class _HomeState extends State<Home> {
     setState(() {
       page = value;
       if (value != 0) {
-        selecting = false;
+        editingLibrary = false;
         selectedIds.clear();
       }
       if (value == 0) {
@@ -500,16 +516,8 @@ class _HomeState extends State<Home> {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => BatchDialog(
-        db,
-        snapshots,
-        initialIds: selectedIds.toSet(),
-        onSelectionChanged: (ids) => setState(() {
-          selectedIds
-            ..clear()
-            ..addAll(ids);
-        }),
-      ),
+      builder: (_) =>
+          BatchDialog(db, snapshots, initialIds: selectedIds.toSet()),
     );
     if (mounted) reload();
   }
@@ -589,7 +597,7 @@ class _HomeState extends State<Home> {
                   title: Text(t('Только избранное', 'Favourites only')),
                 ),
                 DropdownButton<int>(
-                  borderRadius: BorderRadius.zero,
+                  borderRadius: controlRadius,
                   isExpanded: true,
                   value: status,
                   items: [
@@ -670,6 +678,7 @@ class _HomeState extends State<Home> {
       t('Настройки', 'Settings'),
       t('Главная', 'Home'),
       t('Коллекции', 'Collections'),
+      t('Топы', 'Rankings'),
     ];
     const icons = [
       Icons.collections_bookmark_outlined,
@@ -678,6 +687,7 @@ class _HomeState extends State<Home> {
       Icons.settings_outlined,
       Icons.home_outlined,
       Icons.folder_copy_outlined,
+      Icons.leaderboard_outlined,
     ];
     final scheme = Theme.of(context).colorScheme;
     Widget destination(int i) {
@@ -730,9 +740,19 @@ class _HomeState extends State<Home> {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              for (final i in [dashboardPage, 0, collectionsPage, 1, 2, 3])
+              for (final i in [
+                dashboardPage,
+                0,
+                collectionsPage,
+                1,
+                rankingsPage,
+                2,
+                3,
+              ])
                 Flexible(
-                  child: DecoratedBox(
+                  child: AnimatedContainer(
+                    duration: motion(context, 180),
+                    curve: Curves.easeOutCubic,
                     decoration: BoxDecoration(
                       border: Border(
                         bottom: BorderSide(
@@ -772,6 +792,13 @@ class _HomeState extends State<Home> {
         t(
           'Собирай связанные произведения и выбирай их порядок.',
           'Group related entries and choose their order.',
+        ),
+      ),
+      rankingsPage => (
+        t('Тир-листы и дуэли', 'Tier lists and duels'),
+        t(
+          'Расставь произведения по рангам или сравни их попарно.',
+          'Arrange entries into tiers or compare them head to head.',
         ),
       ),
       _ => (
@@ -880,8 +907,8 @@ class _HomeState extends State<Home> {
     image: db.cover(item.id),
     prefs: prefs,
     row: row,
-    selected: selecting && selectedIds.contains(item.id),
-    onSelected: selecting
+    selected: editingLibrary && selectedIds.contains(item.id),
+    onSelected: editingLibrary
         ? (selected) => setState(() {
             if (selected) {
               selectedIds.add(item.id);
@@ -1039,13 +1066,13 @@ class _HomeState extends State<Home> {
                 ),
                 ButtonSegment(
                   value: true,
-                  label: Text(t('Выделение', 'Selection')),
+                  label: Text(t('Редактирование', 'Editing')),
                 ),
               ],
-              selected: {selecting},
+              selected: {editingLibrary},
               onSelectionChanged: (mode) => setState(() {
-                selecting = mode.single;
-                if (!selecting) selectedIds.clear();
+                editingLibrary = mode.single;
+                if (!editingLibrary) selectedIds.clear();
               }),
             ),
             if (active.isNotEmpty)
@@ -1066,7 +1093,12 @@ class _HomeState extends State<Home> {
             textAlign: TextAlign.center,
             style: TextStyle(color: context.accent),
           ),
-        if (selecting) selectionBar(shown),
+        AnimatedSize(
+          duration: motion(context, 180),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: editingLibrary ? selectionBar(shown) : const SizedBox.shrink(),
+        ),
         const Divider(height: 16),
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
@@ -1268,7 +1300,7 @@ class _HomeState extends State<Home> {
         constraints: BoxConstraints(
           maxWidth: switch (page) {
             0 || dashboardPage => 1320,
-            1 || collectionsPage => 940,
+            1 || collectionsPage || rankingsPage => 940,
             _ => 760,
           },
         ),
@@ -1284,31 +1316,51 @@ class _HomeState extends State<Home> {
             children: [
               if (page != 0 && page != dashboardPage) pageHeading(narrow),
               Expanded(
-                child: switch (page) {
-                  1 => Catalog(items, edit),
-                  2 => StatisticsPage(db, items, prefs),
-                  3 => Settings(
-                    prefs,
-                    snapshots,
-                    copying ? null : () => backup(manual: true),
-                    failed,
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey(page),
+                  tween: Tween(begin: 0, end: 1),
+                  duration: motion(context, 190),
+                  curve: Curves.easeOutCubic,
+                  builder: (_, progress, child) => Opacity(
+                    opacity: .20 + progress * .80,
+                    child: Transform.translate(
+                      offset: Offset(0, (1 - progress) * 5),
+                      child: child,
+                    ),
                   ),
-                  dashboardPage => Dashboard(
-                    items: items,
-                    ratingDates: db.ratingDates(),
-                    prefs: prefs,
-                    cover: db.cover,
-                    onOpen: showEntry,
-                    onDiscover: () => navigate(1),
-                    onContinue: openContinuing,
-                  ),
-                  collectionsPage => CollectionsPage(
-                    collections,
-                    items,
-                    showEntry,
-                  ),
-                  _ => library(narrow, size.width < 500),
-                },
+                  child: switch (page) {
+                    1 => Catalog(items, edit),
+                    2 => StatisticsPage(db, items, prefs),
+                    3 => Settings(
+                      prefs,
+                      snapshots,
+                      copying ? null : () => backup(manual: true),
+                      failed,
+                    ),
+                    dashboardPage => Dashboard(
+                      items: items,
+                      ratingDates: db.ratingDates(),
+                      prefs: prefs,
+                      cover: db.cover,
+                      onOpen: showEntry,
+                      onDiscover: () => navigate(1),
+                      onContinue: openContinuing,
+                    ),
+                    collectionsPage => CollectionsPage(
+                      collections,
+                      items,
+                      showEntry,
+                    ),
+                    rankingsPage => RankingsPage(
+                      rankings,
+                      items,
+                      db.cover,
+                      prefs,
+                      showEntry,
+                    ),
+                    _ => library(narrow, size.width < 500),
+                  },
+                ),
               ),
             ],
           ),
@@ -1331,7 +1383,7 @@ class _HomeState extends State<Home> {
           const SingleActivator(LogicalKeyboardKey.keyL, control: true):
               filterDialog,
         },
-        for (int i = 0; i <= collectionsPage; i++)
+        for (int i = 0; i <= rankingsPage; i++)
           SingleActivator(
             [
               LogicalKeyboardKey.digit1,
@@ -1340,6 +1392,7 @@ class _HomeState extends State<Home> {
               LogicalKeyboardKey.digit4,
               LogicalKeyboardKey.digit5,
               LogicalKeyboardKey.digit6,
+              LogicalKeyboardKey.digit7,
             ][i],
             control: true,
           ): () =>
@@ -1351,7 +1404,7 @@ class _HomeState extends State<Home> {
           body: SafeArea(
             child: Column(
               children: [
-                navigation(size.width < 600),
+                navigation(size.width < 720),
                 const Divider(height: 1),
                 Expanded(child: content),
               ],

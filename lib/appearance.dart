@@ -1,6 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 
-const controlShape = RoundedRectangleBorder();
+const controlRadius = BorderRadius.all(Radius.circular(5));
+const controlShape = RoundedRectangleBorder(borderRadius: controlRadius);
+
+Duration motion(BuildContext context, int milliseconds) =>
+    MediaQuery.disableAnimationsOf(context)
+    ? Duration.zero
+    : Duration(milliseconds: milliseconds);
 
 WidgetStateProperty<Color?> enabledColour(Color colour) =>
     WidgetStateProperty.resolveWith(
