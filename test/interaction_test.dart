@@ -1,0 +1,173 @@
+import 'package:flutter/services.dart';
+import 'dart:io';
+import 'package:flutter/gestures.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:scorate/library.dart';
+import 'package:scorate/main.dart';
+import 'package:scorate/preferences.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
+
+void main() {
+  configureStorage();
+  testWidgets('Undo countdown expires even under cursor and supports undo', (
+    tester,
+  ) async {
+    final library = Library(sqlite3.openInMemory());
+    addTearDown(library.db.dispose);
+    final prefs = Preferences(library);
+    expect(prefs.undoSeconds, 10);
+    prefs.set('undoSeconds', '100');
+    expect(prefs.undoSeconds, 60);
+    prefs.set('undoSeconds', '10');
+    library.save(
+      Entry(
+        title: 'Мой фильм',
+        genres: 'Drama',
+        description: 'Details',
+        credits: 'Director',
+        notes: 'Personal',
+      ),
+    );
+    await tester.pumpWidget(Scorate(library, Directory.systemTemp));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder f) async {
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> remove() async {
+      await tester.ensureVisible(find.byTooltip('Действия'));
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Действия'));
+      await tap(find.text('Удалить'));
+      await tap(find.text('Удалить'));
+      expect(find.text('10 с'), findsOneWidget);
+    }
+
+    await remove();
+    await tap(find.text('Вернуть'));
+    expect(library.all().single.description, 'Details');
+    await remove();
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(tester.getCenter(find.text('Вернуть')));
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('5 с'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('Запись удалена'), findsNothing);
+    expect(library.all(), isEmpty);
+    await mouse.removePointer();
+  });
+  testWidgets(
+    'Category selected before adding and imported fields survive edits',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 720);
+      addTearDown(tester.view.reset);
+      final library = Library(sqlite3.openInMemory());
+      addTearDown(library.db.dispose);
+      library.save(
+        Entry(
+          title: 'A',
+          category: 1,
+          genres: 'Drama',
+          source: 'Catalogue',
+          description: 'Details',
+          credits: 'Director',
+          notes: 'Personal',
+        ),
+      );
+      await tester.pumpWidget(Scorate(library, Directory.systemTemp));
+      await tester.pumpAndSettle();
+      Future<void> tap(String s) async {
+        await tester.tap(find.text(s).first);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('Сериалы');
+      await tap('A');
+      await tap('Сохранить');
+      final item = library.all().single;
+      expect(
+        [item.genres, item.source, item.description, item.credits, item.notes],
+        ['Drama', 'Catalogue', 'Details', 'Director', 'Personal'],
+      );
+      await tap('+  Добавить');
+      await tester.enterText(find.byType(TextFormField).first, 'Z');
+      await tap('Сохранить');
+      expect(library.all().first.category, 1);
+    },
+  );
+
+  testWidgets('Keyboard navigation, add, filter and search', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+    final db = Library(sqlite3.openInMemory());
+    addTearDown(db.db.dispose);
+    await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+    await tester.pumpAndSettle();
+    Future<void> press(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await press(LogicalKeyboardKey.keyF);
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).focusNode!.hasFocus,
+      isTrue,
+    );
+    await press(LogicalKeyboardKey.keyN);
+    expect(find.text('Новая запись'), findsOneWidget);
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    await press(LogicalKeyboardKey.keyL);
+    expect(find.text('Только избранное'), findsOneWidget);
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    await press(LogicalKeyboardKey.digit4);
+    expect(find.text('Тема'), findsOneWidget);
+    await press(LogicalKeyboardKey.digit1);
+    expect(find.text('Фильтры'), findsOneWidget);
+  });
+
+  testWidgets('Desktop and compact layouts keep all sections accessible', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+    final db = Library(sqlite3.openInMemory());
+    addTearDown(db.db.dispose);
+    final prefs = Preferences(db);
+    addTearDown(prefs.dispose);
+    prefs.set('mode', 'light');
+    db.save(Entry(title: 'Мой фильм', score: 8, total: 3, progress: 1));
+
+    await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.byTooltip('Настройки')).dx, lessThan(196));
+    expect(find.text('Мой фильм'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(400, 440);
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(find.byTooltip('Настройки')).dy, lessThan(60));
+    expect(find.text('Мой фильм'), findsOneWidget);
+
+    for (final (label, heading) in [
+      ('Обзор', 'Обзор каталогов'),
+      ('Статистика', 'Статистика библиотеки'),
+      ('Настройки', 'Настройки Scorate'),
+      ('Библиотека', 'Моя библиотека'),
+    ]) {
+      await tester.tap(find.byTooltip(label));
+      await tester.pumpAndSettle();
+      expect(find.text(heading), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+}

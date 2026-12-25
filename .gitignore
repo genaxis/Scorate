@@ -1,0 +1,15 @@
+.tools/
+.dart_tool/
+.flutter-plugins*
+build/
+windows/flutter/ephemeral/
+.idea/
+*.iml
+dist/
+Backups/
+*.sqlite*
+*.db
+*.db-*
+.env
+.env.*
+*.zip

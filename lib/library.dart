@@ -1,0 +1,238 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'package:sqlite3/open.dart';
+import 'dart:typed_data';
+
+import 'package:sqlite3/sqlite3.dart';
+import 'package:uuid/uuid.dart';
+
+void configureStorage() {
+  if (Platform.isWindows) {
+    open.overrideFor(
+      OperatingSystem.windows,
+      () => DynamicLibrary.open('winsqlite3.dll'),
+    );
+  }
+}
+
+const categories = [
+  'Фильмы',
+  'Сериалы',
+  'Мультфильмы',
+  'Мультсериалы',
+  'Аниме',
+  'Интернет-фильмы',
+  'Веб-сериалы',
+  'Игры',
+  'Приложения',
+  'Книги',
+  'Манга',
+  'Манхва',
+  'Ранобэ',
+  'Маньхуа',
+  'Другое',
+  'Музыка',
+];
+const statuses = [
+  'В планах',
+  'В процессе',
+  'Завершено',
+  'Отложено',
+  'Брошено',
+  'Повторно',
+];
+
+class Entry {
+  Entry({
+    String? id,
+    required this.title,
+    this.category = 0,
+    this.status = 0,
+    this.score,
+    this.year = '',
+    this.description = '',
+    this.genres = '',
+    this.credits = '',
+    this.source = '',
+    this.notes = '',
+    this.tags = '',
+    this.progress = 0,
+    this.total = 0,
+    this.favorite = false,
+    this.criteria = const {},
+    this.updated = 0,
+  }) : id = id ?? const Uuid().v4();
+  final String id,
+      title,
+      year,
+      notes,
+      tags,
+      description,
+      genres,
+      credits,
+      source;
+  Set<String> get tagSet => tags
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .where((s) => s.isNotEmpty)
+      .toSet();
+  final int category, status, progress, total, updated;
+  final bool favorite;
+  final double? score;
+  final Map<String, List<double>> criteria;
+  double? get calculated {
+    double sum = 0, weight = 0;
+    for (final pair in criteria.values) {
+      sum += pair.first * pair.last;
+      weight += pair.last;
+    }
+    return weight == 0 ? null : sum / weight;
+  }
+
+  Map<String, dynamic> get fields => {
+    'title': title,
+    'category': category,
+    'status': status,
+    'score': score,
+    'year': year,
+    'description': description,
+    'genres': genres,
+    'credits': credits,
+    'source': source,
+    'notes': notes,
+    'tags': tags,
+    'progress': progress,
+    'total': total,
+    'favorite': favorite,
+    'criteria': criteria,
+  };
+  factory Entry.read(Row row) {
+    final m = jsonDecode(row['data']) as Map<String, dynamic>;
+    return Entry(
+      id: row['id'],
+      updated: row['updated'],
+      title: m['title'],
+      category: m['category'],
+      status: m['status'],
+      score: m['score'],
+      year: m['year'],
+      description: m['description'] ?? '',
+      genres: m['genres'] ?? '',
+      credits: m['credits'] ?? '',
+      source: m['source'] ?? '',
+      notes: m['notes'],
+      tags: m['tags'],
+      progress: m['progress'],
+      total: m['total'],
+      favorite: m['favorite'],
+      criteria: (m['criteria'] as Map<String, dynamic>).map(
+        (k, v) => MapEntry(k, List<double>.from(v)),
+      ),
+    );
+  }
+}
+
+class Library {
+  final Database db;
+  Library(this.db) {
+    db.execute('PRAGMA busy_timeout=3000');
+    db.execute(
+      'CREATE TABLE IF NOT EXISTS entries(id TEXT PRIMARY KEY,updated INTEGER NOT NULL,deleted INTEGER NOT NULL DEFAULT 0,data TEXT NOT NULL,cover BLOB)',
+    );
+    db.execute(
+      'CREATE TABLE IF NOT EXISTS history(id TEXT,changed INTEGER,score REAL)',
+    );
+  }
+  List<Entry> all() => db
+      .select(
+        'SELECT id,updated,data FROM entries WHERE deleted=0 ORDER BY updated DESC',
+      )
+      .map(Entry.read)
+      .toList();
+  Uint8List? cover(String id) =>
+      db.select('SELECT cover FROM entries WHERE id=?', [id]).first['cover'];
+  ResultSet history(String id) => db.select(
+    'SELECT changed,score FROM history WHERE id=? ORDER BY changed DESC',
+    [id],
+  );
+  void save(Entry item, {Uint8List? image, bool clear = false}) {
+    final now = DateTime.now().toUtc().microsecondsSinceEpoch;
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      final old = db.select('SELECT data FROM entries WHERE id=?', [item.id]);
+      final previous = old.isEmpty
+          ? null
+          : jsonDecode(old.first['data'])['score'];
+      if (previous != item.score) {
+        db.execute('INSERT INTO history VALUES(?,?,?)', [
+          item.id,
+          now,
+          item.score,
+        ]);
+      }
+      db.execute(
+        '''INSERT INTO entries(id,updated,data,cover) VALUES(?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated=excluded.updated,deleted=0,
+        cover=CASE WHEN ? THEN NULL ELSE coalesce(excluded.cover,entries.cover) END''',
+        [item.id, now, jsonEncode(item.fields), image, clear ? 1 : 0],
+      );
+      db.execute('COMMIT');
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  bool hasCover(String id) =>
+      db.select('SELECT cover IS NOT NULL AS present FROM entries WHERE id=?', [
+        id,
+      ]).first['present'] ==
+      1;
+
+  // Avoid overwriting changes made after the batch started, including deletions.
+  bool updateMetadata(
+    Entry original,
+    Map<String, String> patch,
+    Uint8List? image, {
+    int? version,
+  }) {
+    const allowed = {
+      'title',
+      'description',
+      'year',
+      'genres',
+      'credits',
+      'source',
+    };
+    if (!allowed.containsAll(patch.keys)) {
+      throw ArgumentError('Unexpected metadata field');
+    }
+    db.execute(
+      'UPDATE entries SET data=?,cover=coalesce(?,cover),updated=? WHERE id=? AND updated=? AND deleted=0',
+      [
+        jsonEncode({...original.fields, ...patch}),
+        image,
+        version ?? DateTime.now().toUtc().microsecondsSinceEpoch,
+        original.id,
+        original.updated,
+      ],
+    );
+    return db.updatedRows == 1;
+  }
+
+  // Retry only the missing image without rewriting already imported fields.
+  bool completeCover(String id, int version, Uint8List bytes) {
+    db.execute(
+      'UPDATE entries SET cover=?,updated=? WHERE id=? AND updated=? AND deleted=0',
+      [bytes, DateTime.now().toUtc().microsecondsSinceEpoch, id, version],
+    );
+    return db.updatedRows == 1;
+  }
+
+  void setDeleted(String id, bool value) => db.execute(
+    'UPDATE entries SET deleted=?,updated=? WHERE id=?',
+    [value ? 1 : 0, DateTime.now().toUtc().microsecondsSinceEpoch, id],
+  );
+  void backup(String path) => db.execute('VACUUM INTO ?', [path]);
+}
