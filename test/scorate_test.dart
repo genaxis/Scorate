@@ -9,6 +9,59 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   configureStorage();
+  test(
+    'Activity uses half-open periods and records real progress and completion changes',
+    () {
+      final library = Library(sqlite3.openInMemory());
+      addTearDown(library.db.dispose);
+      final entry = Entry(title: 'Манга');
+      final now = DateTime.now();
+      final start = DateTime(now.year, now.month, now.day);
+      final end = DateTime(now.year, now.month, now.day + 1);
+      library.save(entry);
+      library.save(
+        Entry(
+          id: entry.id,
+          title: entry.title,
+          status: 2,
+          score: 0,
+          progress: 5,
+        ),
+      );
+      library.save(
+        Entry(
+          id: entry.id,
+          title: 'Переименовано',
+          status: 2,
+          score: 0,
+          progress: 5,
+        ),
+      );
+      library.db.execute('INSERT INTO history VALUES(?,?,?)', [
+        entry.id,
+        end.microsecondsSinceEpoch,
+        9.0,
+      ]);
+
+      final events = library.activity(start, end);
+      expect(
+        events.map((event) => event.kind),
+        unorderedEquals(ActivityKind.values),
+      );
+      expect(
+        events.singleWhere((event) => event.kind == ActivityKind.rated).score,
+        0,
+      );
+      expect(
+        library.activity(end, end.add(const Duration(seconds: 1))).single.score,
+        9.0,
+      );
+      final removed = library.deleteEntries([entry.id]);
+      expect(library.activity(start, end), isEmpty);
+      library.restoreEntries(removed);
+      expect(library.activity(start, end), hasLength(4));
+    },
+  );
   test('Legacy creation dates are inferred once and survive later edits', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);

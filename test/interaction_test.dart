@@ -490,4 +490,82 @@ void main() {
     expect(persisted.ratingRanges.first.hex, '6699EE');
     expect(persisted.ratingRanges[2].hex, 'AABBCC');
   });
+
+  testWidgets(
+    'Statistics switches from the daily calendar to the annual recap',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 660);
+      addTearDown(tester.view.reset);
+      final db = Library(sqlite3.openInMemory());
+      addTearDown(db.db.dispose);
+      final first = Entry(
+        title: 'Книга',
+        category: 9,
+        score: 8,
+        genres: 'Фантастика',
+      );
+      db.save(first);
+      db.save(
+        Entry(
+          id: first.id,
+          title: first.title,
+          category: 9,
+          score: 9,
+          status: 2,
+        ),
+      );
+      db.save(Entry(title: 'Игра', category: 7, score: 7));
+      await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('Статистика'));
+      expect(find.text('Распределение оценок'), findsOneWidget);
+      await tap(find.text('Активность'));
+      expect(find.text('Календарь активности'), findsOneWidget);
+      final today = find.widgetWithText(
+        OutlinedButton,
+        '${DateTime.now().day}',
+      );
+      await tester.ensureVisible(today);
+      await tester.pumpAndSettle();
+      await tap(today);
+      expect(find.textContaining('Оценено: 3'), findsOneWidget);
+      await tap(find.text('Год'));
+      expect(find.text('Активность по месяцам'), findsOneWidget);
+      await tap(find.text('Итоги'));
+      expect(find.textContaining('Мои итоги'), findsOneWidget);
+      expect(find.text('8.0'), findsOneWidget);
+      String? copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = call.arguments['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final copy = find.text('Скопировать итоги');
+      await tester.ensureVisible(copy);
+      await tester.pumpAndSettle();
+      await tap(copy);
+      expect(copied, contains('Средняя оценка за период: 8.0'));
+      await tap(find.byTooltip('Предыдущий период'));
+      expect(find.text('8.0'), findsNothing);
+      expect(
+        tester
+            .widget<OutlinedButton>(
+              find.widgetWithText(OutlinedButton, 'Скопировать итоги'),
+            )
+            .onPressed,
+        isNull,
+      );
+    },
+  );
 }

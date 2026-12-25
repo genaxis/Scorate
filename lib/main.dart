@@ -13,6 +13,7 @@ import 'entry_details.dart';
 import 'dashboard.dart';
 import 'collection_store.dart';
 import 'collections_page.dart';
+import 'statistics.dart';
 import 'preferences.dart';
 import 'catalog.dart';
 import 'batch.dart';
@@ -850,93 +851,6 @@ class _HomeState extends State<Home> {
     );
   }
 
-  Widget stats() {
-    final scores = items.map((e) => e.score).whereType<double>().toList();
-    final counts = List.filled(prefs.ratingRanges.length, 0);
-    for (final score in scores) {
-      counts[prefs.ratingIndex(score)]++;
-    }
-    final average = scores.isEmpty
-        ? null
-        : scores.reduce((a, b) => a + b) / scores.length;
-    final t = context.tr;
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    Widget bar(String name, int count, Color color) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        spacing: 16,
-        children: [
-          SizedBox(width: 118, child: Text(name)),
-          Expanded(
-            child: LinearProgressIndicator(
-              value: items.isEmpty ? 0 : count / items.length,
-              color: color,
-              backgroundColor: Theme.of(
-                context,
-              ).colorScheme.surfaceContainerHighest,
-              minHeight: 6,
-              borderRadius: BorderRadius.circular(4),
-            ),
-          ),
-          SizedBox(width: 42, child: Text('$count', textAlign: TextAlign.end)),
-        ],
-      ),
-    );
-    Widget section(String title, List<Widget> children) => Card(
-      color: scheme.surfaceContainerLow,
-      margin: const EdgeInsets.only(bottom: 12),
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(6),
-        side: BorderSide(color: scheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(title, style: theme.textTheme.titleMedium),
-            const SizedBox(height: 6),
-            ...children,
-          ],
-        ),
-      ),
-    );
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 12),
-      children: [
-        section(t('Средняя оценка', 'Average rating'), [
-          Text(
-            average?.toStringAsFixed(1) ?? '—',
-            style: theme.textTheme.displaySmall?.copyWith(
-              fontWeight: FontWeight.w700,
-              color: average == null
-                  ? context.muted
-                  : prefs.score(context, average),
-            ),
-          ),
-          Text(
-            '${t("Оценено", "Rated")} ${scores.length} / ${items.length}',
-            style: TextStyle(color: context.muted),
-          ),
-        ]),
-        section(t('Распределение оценок', 'Rating distribution'), [
-          for (int i = 0; i < prefs.ratingRanges.length; i++)
-            bar(prefs.ratingLabel(i), counts[i], prefs.shade(context, i)),
-        ]),
-        section(t('Статусы', 'Statuses'), [
-          for (int i = 0; i < statuses.length; i++)
-            bar(
-              context.states[i],
-              items.where((e) => e.status == i).length,
-              context.accent,
-            ),
-        ]),
-      ],
-    );
-  }
-
   Widget card(Entry item, bool row) => LibraryCard(
     key: ValueKey(item.id),
     item: item,
@@ -1349,7 +1263,7 @@ class _HomeState extends State<Home> {
               Expanded(
                 child: switch (page) {
                   1 => Catalog(items, edit),
-                  2 => stats(),
+                  2 => StatisticsPage(db, items, prefs),
                   3 => Settings(
                     prefs,
                     snapshots,

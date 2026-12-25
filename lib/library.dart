@@ -136,6 +136,16 @@ class Entry {
   }
 }
 
+enum ActivityKind { added, rated, progress, completed }
+
+class LibraryActivity {
+  const LibraryActivity(this.entryId, this.time, this.kind, {this.score});
+  final String entryId;
+  final DateTime time;
+  final ActivityKind kind;
+  final double? score;
+}
+
 class Library {
   final Database db;
   Library(this.db) {
@@ -163,6 +173,19 @@ class Library {
       db.execute('''UPDATE entries SET created=min(updated,coalesce(
           (SELECT min(changed) FROM history WHERE history.id=entries.id),updated
         )) WHERE created=0''');
+      db.execute(
+        '''CREATE TABLE IF NOT EXISTS entry_activity(
+        entry_id TEXT NOT NULL, changed INTEGER NOT NULL, kind TEXT NOT NULL)''',
+      );
+      db.execute(
+        'CREATE INDEX IF NOT EXISTS entry_activity_date ON entry_activity(changed)',
+      );
+      db.execute(
+        'CREATE INDEX IF NOT EXISTS entries_created_date ON entries(created) WHERE deleted=0',
+      );
+      db.execute(
+        'CREATE INDEX IF NOT EXISTS history_rating_date ON history(changed) WHERE score IS NOT NULL',
+      );
       db.execute('COMMIT');
     } catch (_) {
       db.execute('ROLLBACK');
@@ -196,6 +219,36 @@ class Library {
     ))
       row['id'] as String: row['rated'] as int,
   };
+
+  List<LibraryActivity> activity(DateTime start, DateTime end) {
+    final from = start.microsecondsSinceEpoch;
+    final until = end.microsecondsSinceEpoch;
+    return db
+        .select(
+          '''SELECT id,created AS occurred,'added' AS kind,NULL AS score,rowid AS sequence
+         FROM entries WHERE deleted=0 AND created>=? AND created<?
+         UNION ALL
+         SELECT h.id,h.changed,'rated',h.score,h.rowid FROM history h
+         JOIN entries e ON e.id=h.id
+         WHERE e.deleted=0 AND h.score IS NOT NULL AND h.changed>=? AND h.changed<?
+         UNION ALL
+         SELECT a.entry_id,a.changed,a.kind,NULL,a.rowid FROM entry_activity a
+         JOIN entries e ON e.id=a.entry_id
+         WHERE e.deleted=0 AND a.changed>=? AND a.changed<?
+         ORDER BY occurred,sequence''',
+          [from, until, from, until, from, until],
+        )
+        .map(
+          (row) => LibraryActivity(
+            row['id'],
+            DateTime.fromMicrosecondsSinceEpoch(row['occurred']),
+            ActivityKind.values.byName(row['kind']),
+            score: (row['score'] as num?)?.toDouble(),
+          ),
+        )
+        .toList();
+  }
+
   void save(Entry item, {Uint8List? image, bool clear = false}) {
     final now = DateTime.now().toUtc().microsecondsSinceEpoch;
     db.execute('BEGIN IMMEDIATE');
@@ -203,8 +256,8 @@ class Library {
       final old = db.select('SELECT data FROM entries WHERE id=?', [item.id]);
       final previous = old.isEmpty
           ? null
-          : jsonDecode(old.first['data'])['score'];
-      if (previous != item.score) {
+          : jsonDecode(old.first['data']) as Map<String, dynamic>;
+      if (previous?['score'] != item.score) {
         db.execute('INSERT INTO history VALUES(?,?,?)', [
           item.id,
           now,
@@ -217,6 +270,20 @@ class Library {
         cover=CASE WHEN ? THEN NULL ELSE coalesce(excluded.cover,entries.cover) END''',
         [item.id, now, now, jsonEncode(item.fields), image, clear ? 1 : 0],
       );
+      if (item.progress != (previous?['progress'] ?? 0)) {
+        db.execute('INSERT INTO entry_activity VALUES(?,?,?)', [
+          item.id,
+          now,
+          ActivityKind.progress.name,
+        ]);
+      }
+      if (item.status == 2 && previous?['status'] != 2) {
+        db.execute('INSERT INTO entry_activity VALUES(?,?,?)', [
+          item.id,
+          now,
+          ActivityKind.completed.name,
+        ]);
+      }
       db.execute('COMMIT');
     } catch (_) {
       db.execute('ROLLBACK');
