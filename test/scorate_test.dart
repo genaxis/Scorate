@@ -60,6 +60,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Книга'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('Редактировать'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Избранное').last);
       await tester.tap(find.text('Сохранить'));
       await tester.pumpAndSettle();

@@ -226,7 +226,15 @@ class BatchRun {
 class BatchDialog extends StatefulWidget {
   final Library library;
   final Snapshots snapshots;
-  const BatchDialog(this.library, this.snapshots, {super.key});
+  final Set<String> initialIds;
+  final ValueChanged<Set<String>> onSelectionChanged;
+  const BatchDialog(
+    this.library,
+    this.snapshots, {
+    super.key,
+    required this.initialIds,
+    required this.onSelectionChanged,
+  });
   @override
   State<BatchDialog> createState() => _BatchDialogState();
 }
@@ -234,7 +242,10 @@ class BatchDialog extends StatefulWidget {
 class _BatchDialogState extends State<BatchDialog> {
   late final entries = widget.library.all();
   final selected = batchFields.toSet();
-  late Set<String> ids = entries.map((e) => e.id).toSet();
+  late Set<String> ids = entries
+      .map((e) => e.id)
+      .where(widget.initialIds.contains)
+      .toSet();
   bool emptyOnly = true,
       working = false,
       backingUp = false,
@@ -291,7 +302,10 @@ class _BatchDialogState extends State<BatchDialog> {
       context: context,
       builder: (_) => EntryPicker(entries, ids),
     );
-    if (mounted && result != null) setState(() => ids = result);
+    if (mounted && result != null) {
+      setState(() => ids = result);
+      widget.onSelectionChanged(result);
+    }
   }
 
   Future<void> repeat({Entry? only, Hit? choice}) async {

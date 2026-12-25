@@ -39,12 +39,18 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
     Future<void> remove() async {
-      await tester.ensureVisible(find.byTooltip('Действия'));
+      await mouse.moveTo(Offset.zero);
+      await tester.ensureVisible(find.text('Мой фильм'));
       await tester.pumpAndSettle();
-      await tap(find.byTooltip('Действия'));
+      expect(find.byTooltip('Редактировать запись'), findsNothing);
+      await mouse.moveTo(tester.getCenter(find.text('Мой фильм')));
+      await tester.pumpAndSettle();
+      await tap(find.byTooltip('Редактировать запись'));
       await tap(find.text('Удалить'));
-      await tap(find.text('Удалить'));
+      await tap(find.text('Удалить').last);
       expect(find.text('10 с'), findsOneWidget);
     }
 
@@ -52,8 +58,6 @@ void main() {
     await tap(find.text('Вернуть'));
     expect(library.all().single.description, 'Details');
     await remove();
-    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-    await mouse.addPointer();
     await mouse.moveTo(tester.getCenter(find.text('Вернуть')));
     await tester.pump(const Duration(seconds: 5));
     expect(find.text('5 с'), findsOneWidget);
@@ -91,12 +95,17 @@ void main() {
 
       await tap('Сериалы');
       await tap('A');
+      expect(find.text('Запись библиотеки'), findsOneWidget);
+      expect(find.text('Details'), findsOneWidget);
+      await tap('Редактировать');
       await tap('Сохранить');
       final item = library.all().single;
       expect(
         [item.genres, item.source, item.description, item.credits, item.notes],
         ['Drama', 'Catalogue', 'Details', 'Director', 'Personal'],
       );
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
       await tap('+  Добавить');
       await tester.enterText(find.byType(TextFormField).first, 'Z');
       await tap('Сохранить');
@@ -253,4 +262,65 @@ void main() {
     expect(reopened.ratingOnRight, isTrue);
     expect(reopened.coverFit, BoxFit.contain);
   });
+
+  testWidgets(
+    'Selection supports individual, visible and all entries, with batch undo',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final db = Library(sqlite3.openInMemory());
+      addTearDown(db.db.dispose);
+      final film = Entry(title: 'Один фильм', score: 9);
+      final series = Entry(
+        title: 'Один сериал',
+        category: 1,
+        notes: 'Личные заметки',
+      );
+      db.save(film);
+      db.save(series);
+      await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+      await tester.pumpAndSettle();
+
+      Future<void> tap(String text) async {
+        await tester.tap(find.text(text).last);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.text('Автозаполнение'), findsNothing);
+      expect(find.byType(Checkbox), findsNothing);
+      await tap('Выделение');
+      expect(find.byType(Checkbox), findsNWidgets(2));
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Выбрано: 1'), findsOneWidget);
+      expect(
+        tester
+            .widgetList<Checkbox>(find.byType(Checkbox))
+            .where((c) => c.value == true),
+        hasLength(1),
+      );
+      await tap('Снять выделение');
+      await tester.tap(find.widgetWithText(TextButton, 'Фильмы'));
+      await tester.pumpAndSettle();
+      await tap('Выбрать показанные');
+      await tap('Автозаполнение');
+      expect(find.text('Выбрано · 1 / 2'), findsOneWidget);
+      await tap('Отмена');
+      await tap('Выбрать все');
+      expect(find.textContaining('из них скрыто: 1'), findsOneWidget);
+
+      await tap('Удалить выбранные');
+      await tap('Отмена');
+      expect(db.all(), hasLength(2));
+      await tap('Удалить выбранные');
+      await tap('Удалить');
+      expect(db.all(), isEmpty);
+      expect(find.text('Удалено записей: 2'), findsOneWidget);
+      await tap('Вернуть');
+      expect(db.find(film.id)?.score, 9);
+      expect(db.find(series.id)?.notes, series.notes);
+      expect(db.history(film.id), hasLength(1));
+    },
+  );
 }

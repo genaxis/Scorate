@@ -151,6 +151,8 @@ void main() {
         greaterThan(tester.getCenter(find.text('Аниме')).dx),
       );
       await tap('Сериалы');
+      await tap('Выделение');
+      await tap('Выбрать все');
       await tap('Автозаполнение');
       expect(find.text('Вся библиотека · 2'), findsOneWidget);
       await tap('Снять все');

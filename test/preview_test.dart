@@ -63,6 +63,10 @@ void main() {
       find.byType(Scaffold),
       matchesGoldenFile('../.tools/library.png'),
     );
+    await tester.tap(find.text('Выделение'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Выбрать все'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Автозаполнение'));
     await tester.pumpAndSettle();
     await expectLater(

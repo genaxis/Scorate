@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 import 'editor.dart';
+import 'entry_details.dart';
 import 'preferences.dart';
 import 'catalog.dart';
 import 'batch.dart';
@@ -200,6 +201,8 @@ class _HomeState extends State<Home> {
   late final snapshots = Snapshots(widget.folder);
   late List<Entry> items = db.all();
   final filters = Filters();
+  final selectedIds = <String>{};
+  bool selecting = false;
   int page = 0, category = -1;
   final search = TextEditingController();
   final searchFocus = FocusNode();
@@ -268,6 +271,10 @@ class _HomeState extends State<Home> {
     resetScroll();
     setState(() {
       page = value;
+      if (value != 0) {
+        selecting = false;
+        selectedIds.clear();
+      }
       if (value == 0) {
         category = type;
         search.clear();
@@ -278,6 +285,7 @@ class _HomeState extends State<Home> {
   void reload() {
     setState(() {
       items = db.all();
+      selectedIds.retainAll(items.map((e) => e.id).toSet());
       filters.tags.retainAll(items.expand((e) => e.tagSet).toSet());
     });
   }
@@ -299,6 +307,12 @@ class _HomeState extends State<Home> {
         prefs,
         hit: hit,
         mixed: entry == null && category < 0,
+        onDelete: entry == null
+            ? null
+            : () {
+                final current = db.find(entry.id);
+                return current == null ? Future.value(true) : remove([current]);
+              },
       ),
     );
     if (result == true && mounted) {
@@ -313,13 +327,33 @@ class _HomeState extends State<Home> {
     }
   }
 
-  Future<void> remove(Entry item) async {
+  Future<void> showEntry(Entry item) => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) =>
+          EntryDetails(id: item.id, library: db, prefs: prefs, onEdit: edit),
+    ),
+  );
+
+  Future<bool> remove(List<Entry> entries) async {
     final t = context.tr;
+    final single = entries.length == 1;
     final yes = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text(t('Удалить запись?', 'Delete entry?')),
-        content: Text(item.title),
+        title: Text(
+          single
+              ? t('Удалить запись?', 'Delete entry?')
+              : t('Удалить выбранные записи?', 'Delete selected entries?'),
+        ),
+        content: Text(
+          single
+              ? entries.single.title
+              : t(
+                  'Будет удалено: ${entries.length}',
+                  'Entries to delete: ${entries.length}',
+                ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(c),
@@ -332,9 +366,16 @@ class _HomeState extends State<Home> {
         ],
       ),
     );
-    if (yes != true || !mounted) return;
-    db.setDeleted(item.id, true);
+    if (yes != true || !mounted) return false;
+    final Map<String, int> removed;
+    try {
+      removed = db.deleteEntries(entries.map((entry) => entry.id));
+    } catch (_) {
+      notify(t('Не удалось удалить записи', 'Could not delete entries'));
+      return false;
+    }
     reload();
+    if (removed.isEmpty) return true;
     final messenger = ScaffoldMessenger.of(context);
     messenger.removeCurrentSnackBar();
     final seconds = prefs.undoSeconds;
@@ -346,21 +387,43 @@ class _HomeState extends State<Home> {
         content: UndoNotice(
           key: UniqueKey(),
           seconds: seconds,
+          message: removed.length == 1
+              ? t('Запись удалена', 'Entry deleted')
+              : t(
+                  'Удалено записей: ${removed.length}',
+                  'Entries deleted: ${removed.length}',
+                ),
           close: messenger.removeCurrentSnackBar,
           undo: () {
-            db.setDeleted(item.id, false);
-            reload();
+            try {
+              db.restoreEntries(removed);
+              reload();
+            } catch (_) {
+              notify(
+                t('Не удалось вернуть записи', 'Could not restore entries'),
+              );
+            }
           },
         ),
       ),
     );
+    return true;
   }
 
   Future<void> batchFill() async {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => BatchDialog(db, snapshots),
+      builder: (_) => BatchDialog(
+        db,
+        snapshots,
+        initialIds: selectedIds.toSet(),
+        onSelectionChanged: (ids) => setState(() {
+          selectedIds
+            ..clear()
+            ..addAll(ids);
+        }),
+      ),
     );
     if (mounted) reload();
   }
@@ -751,8 +814,18 @@ class _HomeState extends State<Home> {
     image: db.cover(item.id),
     prefs: prefs,
     row: row,
+    selected: selecting && selectedIds.contains(item.id),
+    onSelected: selecting
+        ? (selected) => setState(() {
+            if (selected) {
+              selectedIds.add(item.id);
+            } else {
+              selectedIds.remove(item.id);
+            }
+          })
+        : null,
+    onOpen: () => showEntry(item),
     onEdit: () => edit(item),
-    onRemove: () => remove(item),
     onToggleFavorite: () {
       db.toggleFavorite(item.id);
       reload();
@@ -890,19 +963,32 @@ class _HomeState extends State<Home> {
                 onPressed: () => prefs.set('view', row ? 'grid' : 'list'),
                 icon: Icon(row ? Icons.grid_view : Icons.view_list_outlined),
               ),
-            if (items.isNotEmpty)
-              if (narrow)
-                IconButton(
-                  onPressed: batchFill,
-                  tooltip: t('Автозаполнение', 'Autofill'),
-                  icon: const Icon(Icons.auto_fix_high_outlined),
-                )
-              else
-                TextButton.icon(
-                  onPressed: batchFill,
-                  icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
-                  label: Text(t('Автозаполнение', 'Autofill')),
+            SegmentedButton<bool>(
+              showSelectedIcon: false,
+              style: ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                shape: WidgetStatePropertyAll(
+                  RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4),
+                  ),
                 ),
+              ),
+              segments: [
+                ButtonSegment(
+                  value: false,
+                  label: Text(t('Просмотр', 'Browse')),
+                ),
+                ButtonSegment(
+                  value: true,
+                  label: Text(t('Выделение', 'Selection')),
+                ),
+              ],
+              selected: {selecting},
+              onSelectionChanged: (mode) => setState(() {
+                selecting = mode.single;
+                if (!selecting) selectedIds.clear();
+              }),
+            ),
             if (active.isNotEmpty)
               TextButton(
                 onPressed: () {
@@ -921,6 +1007,7 @@ class _HomeState extends State<Home> {
             textAlign: TextAlign.center,
             style: TextStyle(color: context.accent),
           ),
+        if (selecting) selectionBar(shown),
         const Divider(height: 16),
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
@@ -1041,6 +1128,72 @@ class _HomeState extends State<Home> {
     );
   }
 
+  Widget selectionBar(List<Entry> shown) {
+    final t = context.tr;
+    final hidden =
+        selectedIds.length -
+        shown.where((entry) => selectedIds.contains(entry.id)).length;
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      children: [
+        Text(
+          [
+            t(
+              'Выбрано: ${selectedIds.length}',
+              'Selected: ${selectedIds.length}',
+            ),
+            if (hidden > 0)
+              t('из них скрыто: $hidden', 'hidden by filters: $hidden'),
+          ].join(' · '),
+        ),
+        TextButton(
+          onPressed: selectedIds.length == items.length
+              ? null
+              : () => setState(
+                  () => selectedIds.addAll(items.map((entry) => entry.id)),
+                ),
+          child: Text(t('Выбрать все', 'Select all')),
+        ),
+        if (shown.isNotEmpty && shown.length != items.length)
+          TextButton(
+            onPressed: shown.every((entry) => selectedIds.contains(entry.id))
+                ? null
+                : () => setState(
+                    () => selectedIds.addAll(shown.map((entry) => entry.id)),
+                  ),
+            child: Text(t('Выбрать показанные', 'Select visible')),
+          ),
+        TextButton(
+          onPressed: selectedIds.isEmpty
+              ? null
+              : () => setState(selectedIds.clear),
+          child: Text(t('Снять выделение', 'Clear selection')),
+        ),
+        TextButton.icon(
+          onPressed: selectedIds.isEmpty ? null : batchFill,
+          icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
+          label: Text(t('Автозаполнение', 'Autofill')),
+        ),
+        TextButton.icon(
+          onPressed: selectedIds.isEmpty
+              ? null
+              : () => remove(
+                  items
+                      .where((entry) => selectedIds.contains(entry.id))
+                      .toList(),
+                ),
+          style: TextButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error,
+          ),
+          icon: const Icon(Icons.delete_outline, size: 17),
+          label: Text(t('Удалить выбранные', 'Delete selected')),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
@@ -1131,9 +1284,11 @@ class _HomeState extends State<Home> {
 
 class UndoNotice extends StatefulWidget {
   final int seconds;
+  final String message;
   final VoidCallback close, undo;
   const UndoNotice({
     required this.seconds,
+    required this.message,
     required this.close,
     required this.undo,
     super.key,
@@ -1167,7 +1322,7 @@ class _UndoNoticeState extends State<UndoNotice> {
   @override
   Widget build(BuildContext context) => Row(
     children: [
-      Expanded(child: Text(context.tr('Запись удалена', 'Entry deleted'))),
+      Expanded(child: Text(widget.message)),
       Text(
         '$remaining ${context.tr("с", "s")}',
         style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),

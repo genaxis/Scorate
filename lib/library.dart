@@ -150,6 +150,12 @@ class Library {
       )
       .map(Entry.read)
       .toList();
+  Entry? find(String id) => db
+      .select('SELECT id,updated,data FROM entries WHERE id=? AND deleted=0', [
+        id,
+      ])
+      .map(Entry.read)
+      .firstOrNull;
   Uint8List? cover(String id) =>
       db.select('SELECT cover FROM entries WHERE id=?', [id]).first['cover'];
   ResultSet history(String id) => db.select(
@@ -260,5 +266,44 @@ class Library {
     'UPDATE entries SET deleted=?,updated=? WHERE id=?',
     [value ? 1 : 0, DateTime.now().toUtc().microsecondsSinceEpoch, id],
   );
+
+  Map<String, int> deleteEntries(Iterable<String> ids) =>
+      _changeDeletion(ids, deleted: true);
+
+  void restoreEntries(Map<String, int> versions) =>
+      _changeDeletion(versions.keys, deleted: false, versions: versions);
+
+  Map<String, int> _changeDeletion(
+    Iterable<String> ids, {
+    required bool deleted,
+    Map<String, int> versions = const {},
+  }) {
+    final changed = <String, int>{};
+    final now = DateTime.now().toUtc().microsecondsSinceEpoch;
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      for (final id in ids) {
+        final expected = versions[id];
+        db.execute(
+          '''UPDATE entries SET deleted=?,updated=max(?,updated+1)
+             WHERE id=? AND deleted=? AND (? IS NULL OR updated=?)''',
+          [deleted ? 1 : 0, now, id, deleted ? 0 : 1, expected, expected],
+        );
+        if (deleted && db.updatedRows == 1) {
+          changed[id] =
+              db.select('SELECT updated FROM entries WHERE id=?', [
+                    id,
+                  ]).single['updated']
+                  as int;
+        }
+      }
+      db.execute('COMMIT');
+      return changed;
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
   void backup(String path) => db.execute('VACUUM INTO ?', [path]);
 }

@@ -12,9 +12,11 @@ class LibraryCard extends StatefulWidget {
     required this.image,
     required this.prefs,
     required this.row,
+    required this.onOpen,
     required this.onEdit,
-    required this.onRemove,
     required this.onToggleFavorite,
+    this.selected = false,
+    this.onSelected,
   });
 
   static const captionHeight = 104.0;
@@ -22,7 +24,9 @@ class LibraryCard extends StatefulWidget {
   final Uint8List? image;
   final Preferences prefs;
   final bool row;
-  final VoidCallback onEdit, onRemove, onToggleFavorite;
+  final bool selected;
+  final ValueChanged<bool>? onSelected;
+  final VoidCallback onOpen, onEdit, onToggleFavorite;
 
   @override
   State<LibraryCard> createState() => _LibraryCardState();
@@ -33,6 +37,39 @@ class _LibraryCardState extends State<LibraryCard> {
 
   Entry get item => widget.item;
   Preferences get prefs => widget.prefs;
+
+  Widget editButton({required bool onCover}) => IconButton(
+    tooltip: context.tr('Редактировать запись', 'Edit entry'),
+    icon: const Icon(Icons.edit_outlined),
+    onPressed: widget.onEdit,
+    style: IconButton.styleFrom(
+      backgroundColor: onCover ? const Color(0xe0212325) : null,
+      foregroundColor: onCover ? Colors.white : context.muted,
+      minimumSize: const Size.square(34),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+  );
+
+  Widget selectionBox() => Tooltip(
+    message: widget.selected
+        ? context.tr('Снять выделение', 'Deselect entry')
+        : context.tr('Выделить запись', 'Select entry'),
+    child: Material(
+      color: const Color(0xe0212325),
+      borderRadius: BorderRadius.circular(4),
+      child: SizedBox.square(
+        dimension: 32,
+        child: Checkbox(
+          value: widget.selected,
+          onChanged: (value) => widget.onSelected?.call(value == true),
+          side: const BorderSide(color: Colors.white, width: 1.5),
+          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+        ),
+      ),
+    ),
+  );
 
   Widget heart({required bool onCover}) {
     final selected = item.favorite;
@@ -120,7 +157,16 @@ class _LibraryCardState extends State<LibraryCard> {
               errorBuilder: (_, _, _) => placeholder,
             ),
     );
-    if (widget.row) return art;
+    if (widget.row) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          art,
+          if (widget.onSelected != null)
+            Positioned(bottom: 2, left: 2, child: selectionBox()),
+        ],
+      );
+    }
 
     final animate =
         prefs.animateCards && !MediaQuery.disableAnimationsOf(context);
@@ -149,20 +195,10 @@ class _LibraryCardState extends State<LibraryCard> {
             right: prefs.ratingOnRight ? null : 8,
             child: heart(onCover: true),
           ),
-          if (hovering)
-            Positioned(
-              bottom: 8,
-              right: 8,
-              child: IconButton(
-                tooltip: context.tr('Редактировать запись', 'Edit entry'),
-                icon: const Icon(Icons.edit_outlined),
-                onPressed: widget.onEdit,
-                style: IconButton.styleFrom(
-                  backgroundColor: const Color(0xe0212325),
-                  foregroundColor: Colors.white,
-                ),
-              ),
-            ),
+          if (widget.onSelected != null)
+            Positioned(bottom: 8, left: 8, child: selectionBox())
+          else if (hovering)
+            Positioned(bottom: 8, right: 8, child: editButton(onCover: true)),
           if (item.total > 0)
             Positioned(left: 0, right: 0, bottom: 0, child: progressBar()),
         ],
@@ -264,7 +300,6 @@ class _LibraryCardState extends State<LibraryCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final t = context.tr;
     final row = widget.row;
     final score = item.score;
     final caption = SizedBox(
@@ -283,24 +318,11 @@ class _LibraryCardState extends State<LibraryCard> {
             if (row && prefs.ratingOnRight) heart(onCover: false),
             if (row && score != null) rating(score, onCover: false),
             if (row && !prefs.ratingOnRight) heart(onCover: false),
-            SizedBox(
-              width: 28,
-              child: PopupMenuButton<int>(
-                tooltip: t('Действия', 'Actions'),
-                padding: EdgeInsets.zero,
-                icon: Icon(
-                  Icons.more_vert,
-                  size: 18,
-                  color: hovering ? scheme.onSurface : scheme.onSurfaceVariant,
-                ),
-                onSelected: (action) =>
-                    action == 0 ? widget.onEdit() : widget.onRemove(),
-                itemBuilder: (_) => [
-                  PopupMenuItem(value: 0, child: Text(t('Изменить', 'Edit'))),
-                  PopupMenuItem(value: 1, child: Text(t('Удалить', 'Delete'))),
-                ],
+            if (row && widget.onSelected == null)
+              SizedBox(
+                width: 34,
+                child: hovering ? editButton(onCover: false) : null,
               ),
-            ),
           ],
         ),
       ),
@@ -310,12 +332,19 @@ class _LibraryCardState extends State<LibraryCard> {
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(5),
         side: BorderSide(
-          color: hovering ? scheme.outline : scheme.outlineVariant,
+          color: widget.selected
+              ? scheme.primary
+              : hovering
+              ? scheme.outline
+              : scheme.outlineVariant,
+          width: widget.selected ? 2 : 1,
         ),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: widget.onEdit,
+        onTap: widget.onSelected == null
+            ? widget.onOpen
+            : () => widget.onSelected!(!widget.selected),
         onHover: (value) => setState(() => hovering = value),
         child: row
             ? caption

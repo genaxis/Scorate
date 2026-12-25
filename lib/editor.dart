@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'library.dart';
 import 'preferences.dart';
+import 'entry_details.dart' show RatingHistory;
 
 class Editor extends StatefulWidget {
   final Entry initial;
@@ -15,6 +16,7 @@ class Editor extends StatefulWidget {
   final Preferences prefs;
   final Hit? hit;
   final bool mixed;
+  final Future<bool> Function()? onDelete;
   const Editor(
     this.initial,
     this.library,
@@ -22,6 +24,7 @@ class Editor extends StatefulWidget {
     super.key,
     this.hit,
     this.mixed = false,
+    this.onDelete,
   });
   @override
   State<Editor> createState() => _EditorState();
@@ -748,27 +751,7 @@ class _EditorState extends State<Editor> {
                     title: Text(
                       context.tr('История личной оценки', 'Rating history'),
                     ),
-                    children: [
-                      for (final row in history)
-                        ListTile(
-                          title: Text(
-                            MaterialLocalizations.of(context).formatMediumDate(
-                              DateTime.fromMicrosecondsSinceEpoch(
-                                row['changed'],
-                              ),
-                            ),
-                          ),
-                          trailing: Text(
-                            row['score']?.toString() ??
-                                context.tr('Снята', 'Removed'),
-                            style: TextStyle(
-                              color: row['score'] == null
-                                  ? null
-                                  : widget.prefs.score(context, row['score']),
-                            ),
-                          ),
-                        ),
-                    ],
+                    children: [RatingHistory(history, widget.prefs)],
                   ),
               ],
             ),
@@ -783,6 +766,21 @@ class _EditorState extends State<Editor> {
               error!,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
+          ),
+        if (widget.onDelete case final delete?)
+          TextButton.icon(
+            onPressed: loading
+                ? null
+                : () async {
+                    if (await delete() && context.mounted) {
+                      Navigator.pop(context);
+                    }
+                  },
+            style: TextButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.error,
+            ),
+            icon: const Icon(Icons.delete_outline),
+            label: Text(context.tr('Удалить', 'Delete')),
           ),
         TextButton(
           onPressed: () => Navigator.pop(context),

@@ -156,6 +156,7 @@ void main() {
         }
 
         await tap('Сериал');
+        await tap('Редактировать');
         await tap('Автозаполнение');
         await tap('Выбранный сериал');
         await tap('Отмена');
@@ -256,6 +257,8 @@ void main() {
           await tester.pumpAndSettle();
         }
 
+        await tap('Выделение');
+        await tap('Выбрать все');
         await tap('Автозаполнение');
         await tap('Выбрать записи');
         await tap('Снять все');
