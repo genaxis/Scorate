@@ -335,7 +335,10 @@ class _LibraryCardState extends State<LibraryCard> {
           color: widget.selected
               ? scheme.primary
               : hovering
-              ? scheme.outline
+              ? Color.alphaBlend(
+                  scheme.onSurface.withValues(alpha: .1),
+                  scheme.outlineVariant,
+                )
               : scheme.outlineVariant,
           width: widget.selected ? 2 : 1,
         ),

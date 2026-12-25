@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3, OpenMode;
 import 'library.dart';
@@ -41,18 +42,37 @@ extension Language on BuildContext {
   Color get muted => Theme.of(this).colorScheme.onSurfaceVariant;
 }
 
-int band(double score) {
-  final n = (score * 10).round();
-  return n <= 20
-      ? 0
-      : n <= 60
-      ? 1
-      : n < 100
-      ? 2
-      : 3;
+class RatingRange {
+  const RatingRange(this.end, this.tone, {this.name = '', this.hex = ''});
+  final int end, tone;
+  final String name, hex;
+
+  Map<String, Object> get data => {
+    'end': end,
+    'tone': tone,
+    'name': name,
+    'hex': hex,
+  };
 }
 
-const ranges = ['0.0 – 2.0', '2.1 – 6.0', '6.1 – 9.9', '10.0'];
+const defaultRatingRanges = [
+  RatingRange(20, 0),
+  RatingRange(60, 1),
+  RatingRange(99, 2),
+  RatingRange(100, 3),
+];
+
+int ratingRangeIndex(List<RatingRange> scale, double score) {
+  final point = (score * 10).round().clamp(0, 100);
+  return scale.indexWhere((range) => point <= range.end);
+}
+
+int band(double score) => ratingRangeIndex(defaultRatingRanges, score);
+
+String ratingRangeText(int start, int end) {
+  final first = (start / 10).toStringAsFixed(1);
+  return start == end ? first : '$first – ${(end / 10).toStringAsFixed(1)}';
+}
 
 enum CardSize {
   small(174),
@@ -74,6 +94,76 @@ class Preferences extends ChangeNotifier {
       values[row['name']] = row['value'];
     }
   }
+  late List<RatingRange> _ratingRanges = loadRatingRanges();
+  List<RatingRange> get ratingRanges => _ratingRanges;
+
+  List<RatingRange> loadRatingRanges({bool defaultsOnly = false}) {
+    final stored = values['ratingRanges'];
+    if (stored != null && !defaultsOnly) {
+      try {
+        final ranges = (jsonDecode(stored) as List).map((range) {
+          final row = range as Map<String, dynamic>;
+          return RatingRange(
+            row['end'] as int,
+            row['tone'] as int,
+            name: row['name'] as String,
+            hex: row['hex'] as String,
+          );
+        }).toList();
+        if (validRatingRanges(ranges)) return List.unmodifiable(ranges);
+      } on FormatException {
+        // Fall back to the original ranges if the preference is malformed.
+      } on TypeError {
+        // Older versions do not store range objects.
+      }
+    }
+    return List.unmodifiable([
+      for (final range in defaultRatingRanges)
+        RatingRange(
+          range.end,
+          range.tone,
+          hex: values['color${range.tone}'] ?? '',
+        ),
+    ]);
+  }
+
+  bool validRatingRanges(List<RatingRange> ranges) {
+    var previous = -1;
+    for (final range in ranges) {
+      if (range.end <= previous ||
+          range.end > 100 ||
+          range.tone < 0 ||
+          range.tone > 3) {
+        return false;
+      }
+      previous = range.end;
+    }
+    return previous == 100;
+  }
+
+  void setRatingRanges(List<RatingRange> ranges) {
+    if (!validRatingRanges(ranges)) {
+      throw ArgumentError('Invalid rating ranges');
+    }
+    final stored = jsonEncode(ranges.map((range) => range.data).toList());
+    if (values['ratingRanges'] == stored) return;
+    library.db.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)', [
+      'ratingRanges',
+      stored,
+    ]);
+    values['ratingRanges'] = stored;
+    _ratingRanges = List.unmodifiable(ranges);
+    notifyListeners();
+  }
+
+  int ratingIndex(double score) => ratingRangeIndex(ratingRanges, score);
+  String ratingLabel(int index) {
+    final range = ratingRanges[index];
+    final start = index == 0 ? 0 : ratingRanges[index - 1].end + 1;
+    final text = ratingRangeText(start, range.end);
+    return range.name.isEmpty ? text : '${range.name} · $text';
+  }
+
   String get lang => values['lang'] ?? 'ru';
   String get mode => values['mode'] ?? 'dark';
   bool get startOnDashboard => values['startPage'] == 'dashboard';
@@ -99,8 +189,9 @@ class Preferences extends ChangeNotifier {
   bool get animateCards => values['animateCards'] != 'false';
   Color? get accent => readColor('accent');
 
-  Color? readColor(String key) {
-    final hex = values[key];
+  Color? readColor(String key) => parseColour(values[key]);
+
+  static Color? parseColour(String? hex) {
     if (hex == null || !RegExp(r'^[a-fA-F0-9]{6}$').hasMatch(hex)) return null;
     return Color(0xff000000 | int.parse(hex, radix: 16));
   }
@@ -116,8 +207,16 @@ class Preferences extends ChangeNotifier {
   }
 
   Color shade(BuildContext context, int group, {bool onCover = false}) {
+    return rangeShade(context, ratingRanges[group], onCover: onCover);
+  }
+
+  Color rangeShade(
+    BuildContext context,
+    RatingRange range, {
+    bool onCover = false,
+  }) {
     final scheme = Theme.of(context).colorScheme;
-    final custom = readColor('color$group');
+    final custom = parseColour(range.hex);
     if (custom != null) return custom;
     final light = !onCover && scheme.brightness == Brightness.light;
     return [
@@ -125,11 +224,11 @@ class Preferences extends ChangeNotifier {
       onCover ? const Color(0xfff3efe7) : scheme.onSurface,
       Color(light ? 0xff13754b : 0xff56ce8a),
       Color(light ? 0xff956200 : 0xffffce4d),
-    ][group];
+    ][range.tone];
   }
 
   Color score(BuildContext context, double value, {bool onCover = false}) =>
-      shade(context, band(value), onCover: onCover);
+      shade(context, ratingIndex(value), onCover: onCover);
 }
 
 const periods = [10, 60, 180];
@@ -196,11 +295,10 @@ class Settings extends StatelessWidget {
     this.failed, {
     super.key,
   });
-  Future<void> chooseColor(
+  Future<String?> chooseColor(
     BuildContext context,
     String title,
     Color color,
-    String key,
   ) async {
     final initial = color
         .toARGB32()
@@ -209,7 +307,7 @@ class Settings extends StatelessWidget {
         .toUpperCase();
     var hexValue = initial;
     var paletteSelection = 0;
-    final result = await showDialog<String>(
+    return showDialog<String>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, update) {
@@ -293,7 +391,243 @@ class Settings extends StatelessWidget {
         },
       ),
     );
-    if (context.mounted && result != null) prefs.set(key, result);
+  }
+
+  Future<void> editRange(
+    BuildContext context,
+    List<RatingRange> draft,
+    int index,
+  ) async {
+    final range = draft[index];
+    final start = index == 0 ? 0 : draft[index - 1].end + 1;
+    final last = index == draft.length - 1;
+    final maxEnd = last ? 100 : draft[index + 1].end - 1;
+    var upper = (range.end / 10).toStringAsFixed(1);
+    var name = range.name;
+    var hex = range.hex;
+    final result = await showDialog<RatingRange>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          final t = context.tr;
+          final decimal = double.tryParse(upper.trim().replaceAll(',', '.'));
+          final valid =
+              last ||
+              (decimal != null &&
+                  RegExp(r'^\d{1,2}([.,]\d)?$').hasMatch(upper.trim()) &&
+                  decimal >= start / 10 &&
+                  decimal <= maxEnd / 10);
+          final edited = RatingRange(
+            range.end,
+            range.tone,
+            name: name,
+            hex: hex,
+          );
+          return AlertDialog(
+            title: Text(t('Настройка диапазона', 'Edit rating range')),
+            content: SizedBox(
+              width: 340,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 10,
+                  children: [
+                    TextFormField(
+                      initialValue: name,
+                      maxLength: 32,
+                      onChanged: (value) => name = value,
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'Название (необязательно)',
+                          'Name (optional)',
+                        ),
+                      ),
+                    ),
+                    TextFormField(
+                      initialValue: upper,
+                      enabled: !last,
+                      onChanged: (value) => update(() => upper = value),
+                      decoration: InputDecoration(
+                        labelText: t(
+                          'Верхняя граница включительно',
+                          'Upper bound, inclusive',
+                        ),
+                        helperText: last
+                            ? t(
+                                'Последний диапазон заканчивается на 10.0',
+                                'The final range ends at 10.0',
+                              )
+                            : ratingRangeText(start, maxEnd),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      icon: Icon(
+                        Icons.square,
+                        color: prefs.rangeShade(context, edited),
+                      ),
+                      label: Text(t('Цвет оценки', 'Rating colour')),
+                      onPressed: () async {
+                        final colour = await chooseColor(
+                          context,
+                          t('Цвет оценки', 'Rating colour'),
+                          prefs.rangeShade(context, edited),
+                        );
+                        if (context.mounted && colour != null) {
+                          update(() => hex = colour);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(t('Отмена', 'Cancel')),
+              ),
+              FilledButton(
+                onPressed: valid
+                    ? () => Navigator.pop(
+                        context,
+                        RatingRange(
+                          last ? 100 : (decimal! * 10).round(),
+                          range.tone,
+                          name: name.trim(),
+                          hex: hex,
+                        ),
+                      )
+                    : null,
+                child: Text(t('Применить', 'Apply')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (result != null) draft[index] = result;
+  }
+
+  Future<void> editRatingScale(BuildContext context) async {
+    final draft = [...prefs.ratingRanges];
+    final result = await showDialog<List<RatingRange>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          final t = context.tr;
+          return AlertDialog(
+            insetPadding: const EdgeInsets.all(14),
+            title: Text(t('Диапазоны оценок', 'Rating ranges')),
+            content: SizedBox(
+              width: 510,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      t(
+                        'Шкала остаётся от 0 до 10. Разделяй диапазоны, чтобы добавить свои, и настрой границы, цвета и названия.',
+                        'The scale remains 0 to 10. Split ranges to add your own, then set the bounds, colours and names.',
+                      ),
+                    ),
+                    const Divider(),
+                    for (int i = 0; i < draft.length; i++)
+                      Builder(
+                        builder: (context) {
+                          final range = draft[i];
+                          final start = i == 0 ? 0 : draft[i - 1].end + 1;
+                          final interval = ratingRangeText(start, range.end);
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(
+                              Icons.square,
+                              color: prefs.rangeShade(context, range),
+                            ),
+                            title: Text(
+                              range.name.isEmpty ? interval : range.name,
+                            ),
+                            subtitle: range.name.isEmpty
+                                ? null
+                                : Text(interval),
+                            onTap: () async {
+                              await editRange(context, draft, i);
+                              if (context.mounted) update(() {});
+                            },
+                            trailing: Wrap(
+                              children: [
+                                IconButton(
+                                  tooltip: t(
+                                    'Разделить диапазон',
+                                    'Split range',
+                                  ),
+                                  onPressed: start == range.end
+                                      ? null
+                                      : () => update(() {
+                                          draft.insert(
+                                            i,
+                                            RatingRange(
+                                              (start + range.end) ~/ 2,
+                                              range.tone,
+                                              hex: range.hex,
+                                            ),
+                                          );
+                                        }),
+                                  icon: const Icon(Icons.add),
+                                ),
+                                IconButton(
+                                  tooltip: t(
+                                    'Удалить диапазон',
+                                    'Remove range',
+                                  ),
+                                  onPressed: draft.length == 1
+                                      ? null
+                                      : () => update(() {
+                                          draft.removeAt(i);
+                                          if (i == draft.length) {
+                                            final previous = draft.last;
+                                            draft[i - 1] = RatingRange(
+                                              100,
+                                              previous.tone,
+                                              name: previous.name,
+                                              hex: previous.hex,
+                                            );
+                                          }
+                                        }),
+                                  icon: const Icon(Icons.remove),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => update(
+                  () => draft
+                    ..clear()
+                    ..addAll(defaultRatingRanges),
+                ),
+                child: Text(t('Стандартные', 'Defaults')),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(t('Отмена', 'Cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, draft),
+                child: Text(t('Сохранить', 'Save')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (context.mounted && result != null) prefs.setRatingRanges(result);
   }
 
   @override
@@ -320,6 +654,7 @@ class Settings extends StatelessWidget {
       children: [
         Expanded(child: Text(name)),
         DropdownButton<String>(
+          borderRadius: BorderRadius.circular(4),
           value: value,
           items: [
             for (final e in labels.entries)
@@ -361,12 +696,14 @@ class Settings extends StatelessWidget {
           contentPadding: EdgeInsets.zero,
           title: Text(t('Акцентный цвет', 'Accent colour')),
           trailing: Icon(Icons.square, color: prefs.accent ?? context.accent),
-          onTap: () => chooseColor(
-            context,
-            t('Акцентный цвет', 'Accent colour'),
-            prefs.accent ?? context.accent,
-            'accent',
-          ),
+          onTap: () async {
+            final picked = await chooseColor(
+              context,
+              t('Акцентный цвет', 'Accent colour'),
+              prefs.accent ?? context.accent,
+            );
+            if (context.mounted && picked != null) prefs.set('accent', picked);
+          },
         ),
         const SizedBox(height: 12),
         Row(
@@ -457,30 +794,22 @@ class Settings extends StatelessWidget {
           prefs.animateCards,
         ),
         const Divider(),
-        label(t('ЦВЕТА ОЦЕНОК', 'RATING COLOURS')),
-        for (int i = 0; i < 4; i++)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            onTap: () => chooseColor(
-              context,
-              ranges[i],
-              prefs.shade(context, i),
-              'color$i',
-            ),
-            leading: Icon(
-              Icons.square,
-              size: 18,
-              color: prefs.shade(context, i),
-            ),
-            title: Text(
-              ranges[i],
-              style: TextStyle(
-                color: prefs.shade(context, i),
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            trailing: Text(t('Изменить', 'Change')),
+        label(t('ОЦЕНКИ', 'RATINGS')),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          onTap: () => editRatingScale(context),
+          leading: const Icon(Icons.tune),
+          title: Text(
+            t('Настроить диапазоны оценок', 'Configure rating ranges'),
           ),
+          subtitle: Text(
+            t(
+              'Диапазонов: ${prefs.ratingRanges.length}',
+              'Ranges: ${prefs.ratingRanges.length}',
+            ),
+          ),
+          trailing: const Icon(Icons.chevron_right),
+        ),
         const Divider(),
         label(t('РЕЗЕРВНЫЕ КОПИИ', 'BACKUPS')),
         Text(

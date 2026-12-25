@@ -1,12 +1,11 @@
 import 'dart:async';
 import 'catalog.dart';
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
+import 'dart:typed_data';
 
 import 'library.dart';
+import 'local_cover.dart';
 import 'preferences.dart';
 import 'entry_details.dart' show RatingHistory;
 
@@ -313,43 +312,26 @@ class _EditorState extends State<Editor> {
   double? number(String s) => double.tryParse(s.trim().replaceAll(',', '.'));
   Future<void> pick() async {
     try {
-      final path = await const MethodChannel(
-        'scorate/files',
-      ).invokeMethod<String>('cover');
-      if (path == null) return;
-      final file = File(path);
-      if (await file.length() > 12 * 1024 * 1024) {
-        setState(
-          () => error = context.tr(
-            'Обложка должна быть меньше 12 МБ',
-            'Cover must be smaller than 12 MB',
-          ),
-        );
-        return;
-      }
-      final bytes = await file.readAsBytes();
-      final codec = await ui.instantiateImageCodec(
-        bytes,
-        targetWidth: 640,
-        allowUpscaling: false,
-      );
-      final frame = await codec.getNextFrame();
-      frame.image.dispose();
-      codec.dispose();
-      if (mounted) {
+      final bytes = await pickLocalCover();
+      if (mounted && bytes != null) {
         setState(() {
           image = bytes;
           changed = true;
           error = null;
         });
       }
-    } catch (_) {
+    } catch (failure) {
       if (mounted) {
         setState(
-          () => error = context.tr(
-            'Не удалось открыть изображение',
-            'Cannot open image',
-          ),
+          () => error = failure is CoverTooLarge
+              ? context.tr(
+                  'Обложка должна быть меньше 12 МБ',
+                  'Cover must be smaller than 12 MB',
+                )
+              : context.tr(
+                  'Не удалось открыть изображение',
+                  'Cannot open image',
+                ),
         );
       }
     }
@@ -464,6 +446,7 @@ class _EditorState extends State<Editor> {
     int value,
     ValueChanged<int> update,
   ) => DropdownButtonFormField<int>(
+    borderRadius: BorderRadius.circular(4),
     key: ValueKey((label, value)),
     initialValue: value,
     isExpanded: true,

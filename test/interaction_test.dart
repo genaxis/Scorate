@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scorate/dashboard.dart';
+import 'package:scorate/collection_store.dart';
 import 'package:scorate/library.dart';
 import 'package:scorate/main.dart';
 import 'package:scorate/preferences.dart';
@@ -179,7 +180,7 @@ void main() {
     expect(find.text('Мой фильм'), findsOneWidget);
 
     for (final (label, heading) in [
-      ('Обзор', 'Обзор каталогов'),
+      ('Каталог', 'Каталог'),
       ('Главная', 'Сводка библиотеки'),
       ('Статистика', 'Статистика библиотеки'),
       ('Настройки', 'Параметры приложения'),
@@ -347,6 +348,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(Dashboard), findsOneWidget);
       expect(find.text('8.0'), findsOneWidget);
+      expect(find.text('Вся библиотека'), findsNothing);
+      expect(find.text('Добавить запись'), findsNothing);
+      expect(find.text('Открыть статистику'), findsNothing);
 
       Future<void> tap(Finder finder) async {
         await tester.tap(finder);
@@ -366,4 +370,124 @@ void main() {
       expect(find.text('Закончил книгу'), findsNothing);
     },
   );
+
+  testWidgets(
+    'Franchises can be created from a selection and ordered by release year',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final db = Library(sqlite3.openInMemory());
+      addTearDown(db.db.dispose);
+      final sequel = Entry(
+        title: 'Продолжение игры',
+        category: 7,
+        year: '2021',
+      );
+      final book = Entry(title: 'Первая книга', category: 9, year: '1997');
+      db.save(sequel);
+      db.save(book);
+      await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Выделение'));
+      await tap(find.text('Выбрать все'));
+      await tap(find.text('В подборку'));
+      await tap(find.text('Франшиза'));
+      await tester.enterText(find.byType(TextFormField).first, 'Моя вселенная');
+      await tester.pumpAndSettle();
+      await tap(find.text('Сохранить'));
+      final store = CollectionStore(db.db);
+      final group = store.all().single;
+      expect(group.franchise, isTrue);
+      expect(store.members(group.id), unorderedEquals([book.id, sequel.id]));
+      store.reorder(group.id, [sequel.id, book.id]);
+      await tap(find.byTooltip('Коллекции'));
+      await tap(find.text('Моя вселенная'));
+      expect(
+        tester.getCenter(find.text('Продолжение игры')).dy,
+        lessThan(tester.getCenter(find.text('Первая книга')).dy),
+      );
+      await tap(find.text('По году выпуска'));
+      expect(
+        tester.getCenter(find.text('Первая книга')).dy,
+        lessThan(tester.getCenter(find.text('Продолжение игры')).dy),
+      );
+      await tap(find.text('Вручную'));
+      expect(store.members(group.id), [sequel.id, book.id]);
+      final drag = await tester.startGesture(
+        tester.getCenter(find.byIcon(Icons.drag_handle).first),
+        kind: PointerDeviceKind.mouse,
+      );
+      await drag.moveBy(const Offset(0, 20));
+      await tester.pump();
+      await drag.moveBy(const Offset(0, 160));
+      await tester.pumpAndSettle();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(store.members(group.id), [book.id, sequel.id]);
+      await tap(find.byTooltip('Удалить подборку'));
+      await tap(find.text('Удалить'));
+      expect(store.all(), isEmpty);
+      expect(db.all(), hasLength(2));
+    },
+  );
+
+  testWidgets('Rating ranges can be split, named, coloured and saved', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+    final db = Library(sqlite3.openInMemory());
+    addTearDown(db.db.dispose);
+    final oldPrefs = Preferences(db);
+    addTearDown(oldPrefs.dispose);
+    oldPrefs.set('color1', 'AABBCC');
+    await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip('Настройки'));
+    final ranges = find.text('Настроить диапазоны оценок');
+    await tester.scrollUntilVisible(ranges, 150);
+    await tester.tap(ranges, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.highlightMode, FocusHighlightMode.touch);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(FocusManager.instance.highlightMode, FocusHighlightMode.traditional);
+
+    await tap(find.byTooltip('Разделить диапазон').first);
+    await tap(find.text('0.0 – 1.0'));
+    Finder fields() => find.descendant(
+      of: find.byType(AlertDialog).last,
+      matching: find.byType(TextFormField),
+    );
+    await tester.enterText(fields().first, 'Низко');
+    await tester.enterText(fields().last, '1,2');
+    await tester.pumpAndSettle();
+    await tap(find.text('Цвет оценки'));
+    await tester.enterText(fields().first, '6699EE');
+    await tester.pumpAndSettle();
+    await tap(find.text('Применить').last);
+    await tap(find.text('Применить').last);
+    await tap(find.text('Сохранить'));
+
+    final persisted = Preferences(db);
+    addTearDown(persisted.dispose);
+    expect(persisted.ratingRanges, hasLength(5));
+    expect(persisted.ratingLabel(0), 'Низко · 0.0 – 1.2');
+    expect(persisted.ratingIndex(1.2), 0);
+    expect(persisted.ratingIndex(1.3), 1);
+    expect(persisted.ratingRanges.first.hex, '6699EE');
+    expect(persisted.ratingRanges[2].hex, 'AABBCC');
+  });
 }

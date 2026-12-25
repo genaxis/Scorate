@@ -11,6 +11,8 @@ import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'editor.dart';
 import 'entry_details.dart';
 import 'dashboard.dart';
+import 'collection_store.dart';
+import 'collections_page.dart';
 import 'preferences.dart';
 import 'catalog.dart';
 import 'batch.dart';
@@ -71,12 +73,32 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     borderRadius: const BorderRadius.all(Radius.circular(4)),
     borderSide: BorderSide(color: scheme.outlineVariant),
   );
+  final overlay = WidgetStateProperty.resolveWith<Color?>((states) {
+    if (states.contains(WidgetState.disabled)) return null;
+    if (states.contains(WidgetState.pressed)) {
+      return scheme.onSurface.withValues(alpha: .09);
+    }
+    if (states.contains(WidgetState.hovered)) {
+      return scheme.onSurface.withValues(alpha: .045);
+    }
+    if (states.contains(WidgetState.focused)) {
+      return scheme.primary.withValues(alpha: .13);
+    }
+    return null;
+  });
+  final controls = ButtonStyle(
+    shape: const WidgetStatePropertyAll(controlShape),
+    overlayColor: overlay,
+    animationDuration: const Duration(milliseconds: 100),
+  );
   return ThemeData(
     colorScheme: scheme,
     brightness: brightness,
     scaffoldBackgroundColor: base,
     fontFamily: 'Segoe UI',
     fontFamilyFallback: const ['Segoe UI'],
+    hoverColor: scheme.onSurface.withValues(alpha: .045),
+    splashFactory: NoSplash.splashFactory,
     dialogTheme: DialogThemeData(
       shape: panelShape,
       backgroundColor: scheme.surfaceContainerLow,
@@ -86,23 +108,20 @@ ThemeData design(Brightness brightness, {Color? accent}) {
       color: scheme.surfaceContainerLow,
     ),
     filledButtonTheme: FilledButtonThemeData(
-      style: FilledButton.styleFrom(
-        shape: controlShape,
-        minimumSize: const Size(0, 40),
+      style: controls.copyWith(
+        minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
       ),
     ),
-    textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(shape: controlShape),
-    ),
+    textButtonTheme: TextButtonThemeData(style: controls),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        shape: controlShape,
-        minimumSize: const Size(0, 40),
+      style: controls.copyWith(
+        minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(shape: controlShape, iconSize: 19),
+      style: controls.copyWith(iconSize: const WidgetStatePropertyAll(19)),
     ),
+    segmentedButtonTheme: SegmentedButtonThemeData(style: controls),
     inputDecorationTheme: InputDecorationTheme(
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
@@ -127,8 +146,29 @@ class Scorate extends StatefulWidget {
 
 class _ScorateState extends State<Scorate> {
   late final prefs = Preferences(widget.library);
+  late final focus = FocusManager.instance;
+  late final previousFocusStrategy = focus.highlightStrategy;
+  @override
+  void initState() {
+    super.initState();
+    final previous = previousFocusStrategy;
+    if (previous != FocusHighlightStrategy.alwaysTraditional) {
+      focus.highlightStrategy = FocusHighlightStrategy.alwaysTraditional;
+    }
+    HardwareKeyboard.instance.addHandler(showKeyboardFocus);
+  }
+
+  bool showKeyboardFocus(KeyEvent event) {
+    if (event is KeyDownEvent) {
+      focus.highlightStrategy = FocusHighlightStrategy.alwaysTraditional;
+    }
+    return false;
+  }
+
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(showKeyboardFocus);
+    focus.highlightStrategy = previousFocusStrategy;
     prefs.dispose();
     super.dispose();
   }
@@ -145,6 +185,12 @@ class _ScorateState extends State<Scorate> {
       theme: design(Brightness.light, accent: prefs.accent),
       darkTheme: design(Brightness.dark, accent: prefs.accent),
       themeMode: ThemeMode.values.byName(prefs.mode),
+      builder: (_, child) => Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerDown: (_) =>
+            focus.highlightStrategy = FocusHighlightStrategy.alwaysTouch,
+        child: child,
+      ),
       home: Home(widget.library, widget.folder, prefs),
     ),
   );
@@ -201,7 +247,9 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   static const dashboardPage = 4;
+  static const collectionsPage = 5;
   late final db = widget.library;
+  late final collections = CollectionStore(db.db);
   late final snapshots = Snapshots(widget.folder);
   late List<Entry> items = db.all();
   final filters = Filters();
@@ -448,6 +496,50 @@ class _HomeState extends State<Home> {
     if (mounted) reload();
   }
 
+  Future<void> collectSelected() async {
+    final ids = items
+        .where((entry) => selectedIds.contains(entry.id))
+        .map((entry) => entry.id)
+        .toList();
+    final groups = collections.all();
+    final t = context.tr;
+    final choice = groups.isEmpty
+        ? 0
+        : await showDialog<int>(
+            context: context,
+            builder: (context) => SimpleDialog(
+              title: Text(t('Добавить в подборку', 'Add to collection')),
+              children: [
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(context, 0),
+                  child: Text(t('Создать подборку', 'New collection')),
+                ),
+                for (final group in groups)
+                  SimpleDialogOption(
+                    onPressed: () => Navigator.pop(context, group.id),
+                    child: Text(group.name),
+                  ),
+              ],
+            ),
+          );
+    if (!mounted || choice == null) return;
+    final target = choice == 0
+        ? await editCollection(context, collections)
+        : choice;
+    if (!mounted || target == null) return;
+    try {
+      collections.addMembers(target, ids);
+      notify(t('Записи добавлены в подборку', 'Entries added to collection'));
+    } catch (_) {
+      notify(
+        t(
+          'Не удалось добавить записи в подборку',
+          'Could not add entries to collection',
+        ),
+      );
+    }
+  }
+
   String statusLabel(int status) => switch (status) {
     -1 => context.tr('Все статусы', 'All statuses'),
     Filters.continuing => context.tr(
@@ -479,6 +571,7 @@ class _HomeState extends State<Home> {
                   title: Text(t('Только избранное', 'Favourites only')),
                 ),
                 DropdownButton<int>(
+                  borderRadius: BorderRadius.circular(4),
                   isExpanded: true,
                   value: status,
                   items: [
@@ -554,10 +647,11 @@ class _HomeState extends State<Home> {
     final t = context.tr;
     final labels = [
       t('Библиотека', 'Library'),
-      t('Обзор', 'Discover'),
+      t('Каталог', 'Catalogue'),
       t('Статистика', 'Statistics'),
       t('Настройки', 'Settings'),
       t('Главная', 'Home'),
+      t('Коллекции', 'Collections'),
     ];
     const icons = [
       Icons.collections_bookmark_outlined,
@@ -565,6 +659,7 @@ class _HomeState extends State<Home> {
       Icons.bar_chart_outlined,
       Icons.settings_outlined,
       Icons.home_outlined,
+      Icons.folder_copy_outlined,
     ];
     final scheme = Theme.of(context).colorScheme;
     Widget destination(int i) {
@@ -580,7 +675,6 @@ class _HomeState extends State<Home> {
               minimumSize: const Size(0, 44),
               padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 16),
               foregroundColor: color,
-              shape: const RoundedRectangleBorder(),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -616,7 +710,7 @@ class _HomeState extends State<Home> {
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              for (final i in [dashboardPage, 0, 1, 2, 3])
+              for (final i in [dashboardPage, 0, collectionsPage, 1, 2, 3])
                 Flexible(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -643,7 +737,7 @@ class _HomeState extends State<Home> {
     final t = context.tr;
     final (title, subtitle) = switch (page) {
       1 => (
-        t('Обзор каталогов', 'Discover titles'),
+        t('Каталог', 'Catalogue'),
         t(
           'Найдите произведение и добавьте его в библиотеку.',
           'Find something new and add it to your library.',
@@ -652,6 +746,13 @@ class _HomeState extends State<Home> {
       2 => (
         t('Статистика библиотеки', 'Library statistics'),
         t('Ваши оценки и статусы записей.', 'Your ratings and entry statuses.'),
+      ),
+      collectionsPage => (
+        t('Коллекции и франшизы', 'Collections and franchises'),
+        t(
+          'Собирай связанные произведения и выбирай их порядок.',
+          'Group related entries and choose their order.',
+        ),
       ),
       _ => (
         t('Параметры приложения', 'App preferences'),
@@ -751,6 +852,10 @@ class _HomeState extends State<Home> {
 
   Widget stats() {
     final scores = items.map((e) => e.score).whereType<double>().toList();
+    final counts = List.filled(prefs.ratingRanges.length, 0);
+    for (final score in scores) {
+      counts[prefs.ratingIndex(score)]++;
+    }
     final average = scores.isEmpty
         ? null
         : scores.reduce((a, b) => a + b) / scores.length;
@@ -817,12 +922,8 @@ class _HomeState extends State<Home> {
           ),
         ]),
         section(t('Распределение оценок', 'Rating distribution'), [
-          for (int i = 0; i < ranges.length; i++)
-            bar(
-              ranges[i],
-              scores.where((s) => band(s) == i).length,
-              prefs.shade(context, i),
-            ),
+          for (int i = 0; i < prefs.ratingRanges.length; i++)
+            bar(prefs.ratingLabel(i), counts[i], prefs.shade(context, i)),
         ]),
         section(t('Статусы', 'Statuses'), [
           for (int i = 0; i < statuses.length; i++)
@@ -993,14 +1094,7 @@ class _HomeState extends State<Home> {
               ),
             SegmentedButton<bool>(
               showSelectedIcon: false,
-              style: ButtonStyle(
-                visualDensity: VisualDensity.compact,
-                shape: WidgetStatePropertyAll(
-                  RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
               segments: [
                 ButtonSegment(
                   value: false,
@@ -1089,7 +1183,7 @@ class _HomeState extends State<Home> {
                                   FilledButton(
                                     onPressed: () => navigate(1),
                                     child: Text(
-                                      t('Найти в обзоре', 'Browse catalogue'),
+                                      t('Найти в каталоге', 'Browse catalogue'),
                                     ),
                                   ),
                                   OutlinedButton(
@@ -1205,6 +1299,11 @@ class _HomeState extends State<Home> {
           label: Text(t('Автозаполнение', 'Autofill')),
         ),
         TextButton.icon(
+          onPressed: selectedIds.isEmpty ? null : collectSelected,
+          icon: const Icon(Icons.playlist_add, size: 17),
+          label: Text(t('В подборку', 'Add to collection')),
+        ),
+        TextButton.icon(
           onPressed: selectedIds.isEmpty
               ? null
               : () => remove(
@@ -1232,7 +1331,7 @@ class _HomeState extends State<Home> {
         constraints: BoxConstraints(
           maxWidth: switch (page) {
             0 || dashboardPage => 1320,
-            1 => 940,
+            1 || collectionsPage => 940,
             _ => 760,
           },
         ),
@@ -1262,12 +1361,14 @@ class _HomeState extends State<Home> {
                     ratingDates: db.ratingDates(),
                     card: (entry) => card(entry, false),
                     onOpen: showEntry,
-                    onAdd: () => edit(),
                     onDiscover: () => navigate(1),
-                    onLibrary: openLibrary,
                     onContinue: () => openLibrary(status: Filters.continuing),
                     onFavourites: () => openLibrary(favorite: true),
-                    onStats: () => navigate(2),
+                  ),
+                  collectionsPage => CollectionsPage(
+                    collections,
+                    items,
+                    showEntry,
                   ),
                   _ => library(narrow, size.width < 500),
                 },
@@ -1293,7 +1394,7 @@ class _HomeState extends State<Home> {
           const SingleActivator(LogicalKeyboardKey.keyL, control: true):
               filterDialog,
         },
-        for (int i = 0; i <= dashboardPage; i++)
+        for (int i = 0; i <= collectionsPage; i++)
           SingleActivator(
             [
               LogicalKeyboardKey.digit1,
@@ -1301,6 +1402,7 @@ class _HomeState extends State<Home> {
               LogicalKeyboardKey.digit3,
               LogicalKeyboardKey.digit4,
               LogicalKeyboardKey.digit5,
+              LogicalKeyboardKey.digit6,
             ][i],
             control: true,
           ): () =>

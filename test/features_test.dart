@@ -83,7 +83,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap('Обзор');
+    await tap('Каталог');
     await tap('Интерстеллар');
     await tap('Сохранить');
     expect(db.all().single.year, '2014');

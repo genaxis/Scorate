@@ -12,24 +12,16 @@ class Dashboard extends StatefulWidget {
     required this.ratingDates,
     required this.card,
     required this.onOpen,
-    required this.onAdd,
     required this.onDiscover,
-    required this.onLibrary,
     required this.onContinue,
     required this.onFavourites,
-    required this.onStats,
   });
 
   final List<Entry> items;
   final Map<String, int> ratingDates;
   final Widget Function(Entry) card;
   final ValueChanged<Entry> onOpen;
-  final VoidCallback onAdd,
-      onDiscover,
-      onLibrary,
-      onContinue,
-      onFavourites,
-      onStats;
+  final VoidCallback onDiscover, onContinue, onFavourites;
 
   @override
   State<Dashboard> createState() => _DashboardState();
@@ -142,10 +134,6 @@ class _DashboardState extends State<Dashboard> {
               ),
             ],
           ),
-          TextButton(
-            onPressed: widget.onStats,
-            child: Text(t('Открыть статистику', 'Open statistics')),
-          ),
         ],
       ),
     );
@@ -206,34 +194,11 @@ class _DashboardState extends State<Dashboard> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 12,
-          runSpacing: 8,
-          children: [
-            Text(
-              t('Главная', 'Home'),
-              style: theme.textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                OutlinedButton(
-                  onPressed: widget.onLibrary,
-                  child: Text(t('Вся библиотека', 'All entries')),
-                ),
-                FilledButton.icon(
-                  onPressed: widget.onAdd,
-                  icon: const Icon(Icons.add, size: 18),
-                  label: Text(t('Добавить запись', 'Add entry')),
-                ),
-              ],
-            ),
-          ],
+        Text(
+          t('Главная', 'Home'),
+          style: theme.textTheme.headlineMedium?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
         ),
         const SizedBox(height: 14),
         if (items.isEmpty)
@@ -254,7 +219,7 @@ class _DashboardState extends State<Dashboard> {
                 const SizedBox(height: 8),
                 TextButton(
                   onPressed: widget.onDiscover,
-                  child: Text(t('Найти в обзоре', 'Browse catalogue')),
+                  child: Text(t('Найти в каталоге', 'Browse catalogue')),
                 ),
               ],
             ),
