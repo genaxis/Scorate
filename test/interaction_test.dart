@@ -1,5 +1,7 @@
 import 'package:flutter/services.dart';
+
 import 'dart:io';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -150,7 +152,14 @@ void main() {
 
     await tester.pumpWidget(Scorate(db, Directory.systemTemp));
     await tester.pumpAndSettle();
-    expect(tester.getCenter(find.byTooltip('Настройки')).dx, lessThan(196));
+    final settings = tester.getCenter(find.byTooltip('Настройки'));
+    final library = tester.getCenter(find.byTooltip('Библиотека'));
+    expect(settings.dy, lessThan(60));
+    expect(library.dy, settings.dy);
+    expect(library.dx, greaterThan(250));
+    expect(settings.dx, lessThan(1030));
+    expect(find.text('Scorate'), findsNothing);
+    expect(find.byIcon(Icons.auto_awesome), findsNothing);
     expect(find.text('Мой фильм'), findsOneWidget);
 
     tester.view.physicalSize = const Size(400, 440);
@@ -161,8 +170,8 @@ void main() {
     for (final (label, heading) in [
       ('Обзор', 'Обзор каталогов'),
       ('Статистика', 'Статистика библиотеки'),
-      ('Настройки', 'Настройки Scorate'),
-      ('Библиотека', 'Моя библиотека'),
+      ('Настройки', 'Параметры приложения'),
+      ('Библиотека', 'Поиск по библиотеке'),
     ]) {
       await tester.tap(find.byTooltip(label));
       await tester.pumpAndSettle();

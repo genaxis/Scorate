@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -35,29 +36,29 @@ void main() {
 
 ThemeData design(Brightness brightness) {
   final dark = brightness == Brightness.dark;
-  final base = Color(dark ? 0xff11151f : 0xfff5f6fb);
-  final ink = Color(dark ? 0xffeef0fa : 0xff1a2032);
-  final signal = Color(dark ? 0xffbcb5ff : 0xff5142ad);
+  final base = Color(dark ? 0xff191b1d : 0xfff8f6f0);
+  final ink = Color(dark ? 0xfff3efe7 : 0xff252521);
+  final signal = Color(dark ? 0xffff946f : 0xffa93619);
   const controlShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.all(Radius.circular(10)),
+    borderRadius: BorderRadius.all(Radius.circular(4)),
   );
   const panelShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.all(Radius.circular(18)),
+    borderRadius: BorderRadius.all(Radius.circular(6)),
   );
   final scheme = ColorScheme.fromSeed(seedColor: signal, brightness: brightness)
       .copyWith(
         surface: base,
         onSurface: ink,
         primary: signal,
-        onPrimary: Color(dark ? 0xff21164f : 0xffffffff),
-        onSurfaceVariant: Color(dark ? 0xffadb5ca : 0xff535c73),
-        surfaceContainerLow: Color(dark ? 0xff161b28 : 0xffffffff),
-        surfaceContainer: Color(dark ? 0xff1b2130 : 0xffeff0f8),
-        surfaceContainerHighest: Color(dark ? 0xff252d40 : 0xffe8ebf6),
-        outlineVariant: Color(dark ? 0xff313a50 : 0xffd6dbea),
+        onPrimary: Color(dark ? 0xff291710 : 0xffffffff),
+        onSurfaceVariant: Color(dark ? 0xffb4b6b5 : 0xff62635e),
+        surfaceContainerLow: Color(dark ? 0xff202325 : 0xfffdfbf6),
+        surfaceContainer: Color(dark ? 0xff25282a : 0xfff0ede6),
+        surfaceContainerHighest: Color(dark ? 0xff2e3234 : 0xffeae7df),
+        outlineVariant: Color(dark ? 0xff3d4143 : 0xffd6d2c8),
       );
   final inputBorder = OutlineInputBorder(
-    borderRadius: const BorderRadius.all(Radius.circular(10)),
+    borderRadius: const BorderRadius.all(Radius.circular(4)),
     borderSide: BorderSide(color: scheme.outlineVariant),
   );
   return ThemeData(
@@ -452,7 +453,7 @@ class _HomeState extends State<Home> {
     );
   }
 
-  Widget navigation({required bool sidebar, required bool narrow}) {
+  Widget navigation(bool narrow) {
     final t = context.tr;
     final labels = [
       t('Библиотека', 'Library'),
@@ -469,7 +470,6 @@ class _HomeState extends State<Home> {
     final scheme = Theme.of(context).colorScheme;
     Widget destination(int i) {
       final selected = page == i;
-      final compact = narrow && !sidebar;
       final color = selected ? scheme.primary : scheme.onSurfaceVariant;
       return Semantics(
         selected: selected,
@@ -479,18 +479,16 @@ class _HomeState extends State<Home> {
             onPressed: () => navigate(i, category),
             style: TextButton.styleFrom(
               minimumSize: const Size(0, 44),
-              padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 14),
+              padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 16),
               foregroundColor: color,
-              backgroundColor: selected
-                  ? scheme.primary.withValues(alpha: .13)
-                  : null,
+              shape: const RoundedRectangleBorder(),
             ),
             child: Row(
-              mainAxisSize: sidebar ? MainAxisSize.max : MainAxisSize.min,
-              spacing: 9,
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
               children: [
-                Icon(icons[i], size: 20),
-                if (!compact || selected)
+                if (narrow) Icon(icons[i], size: 19),
+                if (!narrow || selected)
                   Flexible(
                     child: Text(
                       labels[i],
@@ -510,66 +508,34 @@ class _HomeState extends State<Home> {
       );
     }
 
-    final destinations = List.generate(labels.length, destination);
-    if (!sidebar) {
-      return ColoredBox(
-        color: scheme.surfaceContainerLow,
+    return ColoredBox(
+      color: scheme.surfaceContainerLow,
+      child: Center(
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
-            spacing: 4,
             children: [
-              for (final button in destinations) Flexible(child: button),
+              for (int i = 0; i < labels.length; i++)
+                Flexible(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          width: 2,
+                          color: page == i
+                              ? scheme.primary
+                              : Colors.transparent,
+                        ),
+                      ),
+                    ),
+                    child: destination(i),
+                  ),
+                ),
             ],
           ),
         ),
-      );
-    }
-
-    return Container(
-      width: 196,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerLow,
-        border: Border(right: BorderSide(color: scheme.outlineVariant)),
-      ),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 24, 14, 16),
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 6, bottom: 28),
-            child: Row(
-              spacing: 10,
-              children: [
-                Container(
-                  width: 38,
-                  height: 38,
-                  decoration: BoxDecoration(
-                    color: scheme.primary,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Icon(
-                    Icons.auto_awesome,
-                    size: 20,
-                    color: scheme.onPrimary,
-                  ),
-                ),
-                Flexible(
-                  child: Text(
-                    'Scorate',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          for (final button in destinations)
-            Padding(padding: const EdgeInsets.only(bottom: 5), child: button),
-        ],
       ),
     );
   }
@@ -588,18 +554,11 @@ class _HomeState extends State<Home> {
         t('Статистика библиотеки', 'Library statistics'),
         t('Ваши оценки и статусы записей.', 'Your ratings and entry statuses.'),
       ),
-      3 => (
-        t('Настройки Scorate', 'Scorate settings'),
+      _ => (
+        t('Параметры приложения', 'App preferences'),
         t(
           'Оформление, язык и резервные копии.',
           'Appearance, language and backups.',
-        ),
-      ),
-      _ => (
-        t('Моя библиотека', 'My library'),
-        t(
-          'Фильмы, игры, книги и многое другое — в одном месте.',
-          'Films, games, books and more in one place.',
         ),
       ),
     };
@@ -650,6 +609,7 @@ class _HomeState extends State<Home> {
     }
 
     return Wrap(
+      alignment: WrapAlignment.center,
       crossAxisAlignment: WrapCrossAlignment.center,
       spacing: 4,
       children: [
@@ -724,7 +684,7 @@ class _HomeState extends State<Home> {
       margin: const EdgeInsets.only(bottom: 12),
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(6),
         side: BorderSide(color: scheme.outlineVariant),
       ),
       child: Padding(
@@ -781,27 +741,15 @@ class _HomeState extends State<Home> {
     final image = db.cover(item.id);
     final t = context.tr;
     final scheme = Theme.of(context).colorScheme;
-    final placeholder = DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color.alphaBlend(
-              scheme.primary.withValues(alpha: .19),
-              scheme.surfaceContainerHighest,
-            ),
-            scheme.surfaceContainer,
-          ],
-        ),
-      ),
+    final placeholder = ColoredBox(
+      color: scheme.surfaceContainerHighest,
       child: Center(
         child: Text(
           item.title.isEmpty ? '—' : item.title.characters.first.toUpperCase(),
           style: TextStyle(
             fontSize: row ? 23 : 62,
             fontWeight: FontWeight.w600,
-            color: scheme.primary,
+            color: scheme.onSurfaceVariant,
           ),
         ),
       ),
@@ -868,7 +816,7 @@ class _HomeState extends State<Home> {
       children: [
         if (row)
           ClipRRect(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(3),
             child: SizedBox(width: 49, height: 66, child: cover),
           ),
         Expanded(child: details),
@@ -883,7 +831,7 @@ class _HomeState extends State<Home> {
                   color: prefs
                       .score(context, item.score!)
                       .withValues(alpha: .13),
-                  borderRadius: BorderRadius.circular(7),
+                  borderRadius: BorderRadius.circular(3),
                 ),
                 child: Text(
                   item.score!.toStringAsFixed(1),
@@ -930,7 +878,7 @@ class _HomeState extends State<Home> {
     return Material(
       color: scheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(6),
         side: BorderSide(color: scheme.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
@@ -967,48 +915,54 @@ class _HomeState extends State<Home> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          spacing: 10,
-          children: [
-            Expanded(
-              child: TextField(
-                controller: search,
-                focusNode: searchFocus,
-                onChanged: (_) {
-                  resetScroll();
-                  setState(() {});
-                },
-                decoration: InputDecoration(
-                  hintText: t('Поиск по библиотеке', 'Search library'),
-                  prefixIcon: const Icon(Icons.search, size: 19),
-                  suffixIcon: search.text.isEmpty
-                      ? null
-                      : IconButton(
-                          onPressed: () {
-                            resetScroll();
-                            setState(search.clear);
-                          },
-                          icon: const Icon(Icons.close),
-                        ),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: Row(
+              spacing: 10,
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: search,
+                    focusNode: searchFocus,
+                    onChanged: (_) {
+                      resetScroll();
+                      setState(() {});
+                    },
+                    decoration: InputDecoration(
+                      hintText: t('Поиск по библиотеке', 'Search library'),
+                      prefixIcon: const Icon(Icons.search, size: 19),
+                      suffixIcon: search.text.isEmpty
+                          ? null
+                          : IconButton(
+                              onPressed: () {
+                                resetScroll();
+                                setState(search.clear);
+                              },
+                              icon: const Icon(Icons.close),
+                            ),
+                    ),
+                  ),
                 ),
-              ),
+                if (narrow)
+                  IconButton.filled(
+                    onPressed: () => edit(),
+                    tooltip: t('Добавить', 'Add'),
+                    icon: const Icon(Icons.add),
+                  )
+                else
+                  FilledButton(
+                    onPressed: () => edit(),
+                    child: Text(t('+  Добавить', '+  Add entry')),
+                  ),
+              ],
             ),
-            if (narrow)
-              IconButton.filled(
-                onPressed: () => edit(),
-                tooltip: t('Добавить', 'Add'),
-                icon: const Icon(Icons.add),
-              )
-            else
-              FilledButton(
-                onPressed: () => edit(),
-                child: Text(t('+  Добавить', '+  Add entry')),
-              ),
-          ],
+          ),
         ),
         const SizedBox(height: 10),
         categoriesBar(narrow),
         Wrap(
+          alignment: WrapAlignment.center,
           crossAxisAlignment: WrapCrossAlignment.center,
           spacing: 6,
           children: [
@@ -1085,6 +1039,7 @@ class _HomeState extends State<Home> {
             active.join('  /  '),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
             style: TextStyle(color: context.accent),
           ),
         const Divider(height: 16),
@@ -1185,7 +1140,6 @@ class _HomeState extends State<Home> {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
-    final sidebar = size.width >= 940;
     final narrow = size.width < 700 || size.height < 500;
     final content = Align(
       alignment: Alignment.topCenter,
@@ -1207,7 +1161,7 @@ class _HomeState extends State<Home> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              pageHeading(narrow),
+              if (page != 0) pageHeading(narrow),
               Expanded(
                 child: switch (page) {
                   1 => Catalog(items, edit),
@@ -1257,20 +1211,13 @@ class _HomeState extends State<Home> {
         autofocus: true,
         child: Scaffold(
           body: SafeArea(
-            child: sidebar
-                ? Row(
-                    children: [
-                      navigation(sidebar: true, narrow: false),
-                      Expanded(child: content),
-                    ],
-                  )
-                : Column(
-                    children: [
-                      navigation(sidebar: false, narrow: narrow),
-                      const Divider(height: 1),
-                      Expanded(child: content),
-                    ],
-                  ),
+            child: Column(
+              children: [
+                navigation(size.width < 600),
+                const Divider(height: 1),
+                Expanded(child: content),
+              ],
+            ),
           ),
         ),
       ),
