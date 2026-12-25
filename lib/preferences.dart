@@ -54,6 +54,15 @@ int band(double score) {
 
 const ranges = ['0.0 – 2.0', '2.1 – 6.0', '6.1 – 9.9', '10.0'];
 
+enum CardSize {
+  small(174),
+  medium(210),
+  large(265);
+
+  const CardSize(this.width);
+  final double width;
+}
+
 class Preferences extends ChangeNotifier {
   final Library library;
   final values = <String, String>{};
@@ -70,7 +79,33 @@ class Preferences extends ChangeNotifier {
   int get undoSeconds =>
       (int.tryParse(values['undoSeconds'] ?? '') ?? 10).clamp(1, 60);
   bool get list => values['view'] == 'list';
+  bool get ratingOnRight => values['ratingOnRight'] == 'true';
+  BoxFit get coverFit => switch (values['coverFit']) {
+    'contain' => BoxFit.contain,
+    'fill' => BoxFit.fill,
+    _ => BoxFit.cover,
+  };
+  CardSize get cardSize => switch (values['cardSize']) {
+    'small' => CardSize.small,
+    'large' => CardSize.large,
+    _ => CardSize.medium,
+  };
+  int get cardSpacing =>
+      (int.tryParse(values['cardSpacing'] ?? '') ?? 16).clamp(8, 24);
+  bool get showYear => values['showYear'] != 'false';
+  bool get showStatus => values['showStatus'] != 'false';
+  bool get showCategory => values['showCategory'] != 'false';
+  bool get animateCards => values['animateCards'] != 'false';
+  Color? get accent => readColor('accent');
+
+  Color? readColor(String key) {
+    final hex = values[key];
+    if (hex == null || !RegExp(r'^[a-fA-F0-9]{6}$').hasMatch(hex)) return null;
+    return Color(0xff000000 | int.parse(hex, radix: 16));
+  }
+
   void set(String key, String value) {
+    if (values[key] == value) return;
     library.db.execute('INSERT OR REPLACE INTO preferences VALUES (?,?)', [
       key,
       value,
@@ -79,21 +114,21 @@ class Preferences extends ChangeNotifier {
     notifyListeners();
   }
 
-  Color shade(BuildContext context, int group) {
+  Color shade(BuildContext context, int group, {bool onCover = false}) {
     final scheme = Theme.of(context).colorScheme;
-    final rgb = int.tryParse(values['color$group'] ?? '', radix: 16);
-    if (rgb != null) return Color(0xff000000 | rgb);
-    final light = scheme.brightness == Brightness.light;
+    final custom = readColor('color$group');
+    if (custom != null) return custom;
+    final light = !onCover && scheme.brightness == Brightness.light;
     return [
       Color(light ? 0xffbe3027 : 0xffff665e),
-      scheme.onSurface,
+      onCover ? const Color(0xfff3efe7) : scheme.onSurface,
       Color(light ? 0xff13754b : 0xff56ce8a),
       Color(light ? 0xff956200 : 0xffffce4d),
     ][group];
   }
 
-  Color score(BuildContext context, double value) =>
-      shade(context, band(value));
+  Color score(BuildContext context, double value, {bool onCover = false}) =>
+      shade(context, band(value), onCover: onCover);
 }
 
 const periods = [10, 60, 180];
@@ -160,72 +195,83 @@ class Settings extends StatelessWidget {
     this.failed, {
     super.key,
   });
-  Future<void> choose(BuildContext context, int index) async {
-    final initial = prefs
-        .shade(context, index)
+  Future<void> chooseColor(
+    BuildContext context,
+    String title,
+    Color color,
+    String key,
+  ) async {
+    final initial = color
         .toARGB32()
         .toRadixString(16)
         .substring(2)
         .toUpperCase();
-    final input = TextEditingController(text: initial);
+    var hexValue = initial;
+    var paletteSelection = 0;
     final result = await showDialog<String>(
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, update) {
-          final valid = RegExp(r'^[a-fA-F0-9]{6}$').hasMatch(input.text);
+          final valid = RegExp(r'^[a-fA-F0-9]{6}$').hasMatch(hexValue);
           return AlertDialog(
-            title: Text(ranges[index]),
-            content: SizedBox(
-              width: 330,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 18,
-                children: [
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final hex in [
-                        'F65047',
-                        'D43424',
-                        'E78541',
-                        'FFCC40',
-                        'F2F1EE',
-                        '92999E',
-                        '53CA80',
-                        '007A53',
-                        '5FBAE5',
-                        '427BE9',
-                        'AF89EE',
-                        'EC72A4',
-                      ])
-                        InkWell(
-                          onTap: () => update(() => input.text = hex),
-                          child: Container(
-                            width: 40,
-                            height: 32,
-                            color: Color(int.parse('ff$hex', radix: 16)),
+            title: Text(title),
+            content: SingleChildScrollView(
+              child: SizedBox(
+                width: 330,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 18,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final hex in [
+                          'F65047',
+                          'D43424',
+                          'E78541',
+                          'FFCC40',
+                          'F2F1EE',
+                          '92999E',
+                          '53CA80',
+                          '007A53',
+                          '5FBAE5',
+                          '427BE9',
+                          'AF89EE',
+                          'EC72A4',
+                        ])
+                          InkWell(
+                            onTap: () => update(() {
+                              hexValue = hex;
+                              paletteSelection++;
+                            }),
+                            child: Container(
+                              width: 40,
+                              height: 32,
+                              color: Color(int.parse('ff$hex', radix: 16)),
+                            ),
                           ),
-                        ),
-                    ],
-                  ),
-                  TextField(
-                    controller: input,
-                    onChanged: (_) => update(() {}),
-                    decoration: InputDecoration(
-                      labelText: 'HEX',
-                      prefixText: '#',
-                      suffixIcon: valid
-                          ? Icon(
-                              Icons.square,
-                              color: Color(
-                                int.parse('ff${input.text}', radix: 16),
-                              ),
-                            )
-                          : null,
+                      ],
                     ),
-                  ),
-                ],
+                    TextFormField(
+                      key: ValueKey(paletteSelection),
+                      initialValue: hexValue,
+                      onChanged: (value) => update(() => hexValue = value),
+                      decoration: InputDecoration(
+                        labelText: 'HEX',
+                        prefixText: '#',
+                        suffixIcon: valid
+                            ? Icon(
+                                Icons.square,
+                                color: Color(
+                                  int.parse('ff$hexValue', radix: 16),
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
             actions: [
@@ -238,7 +284,7 @@ class Settings extends StatelessWidget {
                 child: Text(c.tr('Отмена', 'Cancel')),
               ),
               FilledButton(
-                onPressed: valid ? () => Navigator.pop(c, input.text) : null,
+                onPressed: valid ? () => Navigator.pop(c, hexValue) : null,
                 child: Text(c.tr('Применить', 'Apply')),
               ),
             ],
@@ -246,7 +292,7 @@ class Settings extends StatelessWidget {
         },
       ),
     );
-    if (result != null) prefs.set('color$index', result);
+    if (context.mounted && result != null) prefs.set(key, result);
   }
 
   @override
@@ -282,6 +328,12 @@ class Settings extends StatelessWidget {
         ),
       ],
     );
+    Widget toggle(String name, String key, bool value) => SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(name),
+      value: value,
+      onChanged: (enabled) => prefs.set(key, enabled.toString()),
+    );
     return ListView(
       padding: const EdgeInsets.only(bottom: 32),
       children: [
@@ -295,11 +347,16 @@ class Settings extends StatelessWidget {
           'ru': 'Русский',
           'en': 'English',
         }),
-        option(
-          t('Вид библиотеки', 'Library view'),
-          'view',
-          prefs.list ? 'list' : 'grid',
-          {'grid': t('Обложки', 'Covers'), 'list': t('Список', 'List')},
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(t('Акцентный цвет', 'Accent colour')),
+          trailing: Icon(Icons.square, color: prefs.accent ?? context.accent),
+          onTap: () => chooseColor(
+            context,
+            t('Акцентный цвет', 'Accent colour'),
+            prefs.accent ?? context.accent,
+            'accent',
+          ),
         ),
         const SizedBox(height: 12),
         Row(
@@ -325,11 +382,81 @@ class Settings extends StatelessWidget {
           onChanged: (v) => prefs.set('undoSeconds', v.round().toString()),
         ),
         const Divider(),
+        label(t('ВНЕШНИЙ ВИД БИБЛИОТЕКИ', 'LIBRARY APPEARANCE')),
+        option(
+          t('Вид библиотеки', 'Library view'),
+          'view',
+          prefs.list ? 'list' : 'grid',
+          {'grid': t('Обложки', 'Covers'), 'list': t('Список', 'List')},
+        ),
+        toggle(
+          t('Поменять оценку и сердце местами', 'Swap rating and heart'),
+          'ratingOnRight',
+          prefs.ratingOnRight,
+        ),
+        option(
+          t('Подгонка обложек', 'Cover fit'),
+          'coverFit',
+          prefs.coverFit.name,
+          {
+            'cover': t('Заполнить', 'Fill frame'),
+            'contain': t('Вписать', 'Fit inside'),
+            'fill': t('Растянуть', 'Stretch'),
+          },
+        ),
+        option(
+          t('Размер карточек', 'Card size'),
+          'cardSize',
+          prefs.cardSize.name,
+          {
+            'small': t('Маленький', 'Small'),
+            'medium': t('Средний', 'Medium'),
+            'large': t('Большой', 'Large'),
+          },
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(t('Расстояние между карточками', 'Card spacing')),
+            ),
+            Text('${prefs.cardSpacing} px'),
+          ],
+        ),
+        Slider(
+          min: 8,
+          max: 24,
+          divisions: 8,
+          value: prefs.cardSpacing.toDouble(),
+          label: '${prefs.cardSpacing} px',
+          onChanged: (v) => prefs.set('cardSpacing', v.round().toString()),
+        ),
+        toggle(t('Показывать год', 'Show year'), 'showYear', prefs.showYear),
+        toggle(
+          t('Показывать категорию', 'Show category'),
+          'showCategory',
+          prefs.showCategory,
+        ),
+        toggle(
+          t('Показывать статус', 'Show status'),
+          'showStatus',
+          prefs.showStatus,
+        ),
+        toggle(
+          t('Анимации карточек', 'Card animations'),
+          'animateCards',
+          prefs.animateCards,
+        ),
+        const Divider(),
         label(t('ЦВЕТА ОЦЕНОК', 'RATING COLOURS')),
         for (int i = 0; i < 4; i++)
           ListTile(
             contentPadding: EdgeInsets.zero,
-            onTap: () => choose(context, i),
+            onTap: () => chooseColor(
+              context,
+              ranges[i],
+              prefs.shade(context, i),
+              'color$i',
+            ),
             leading: Icon(
               Icons.square,
               size: 18,

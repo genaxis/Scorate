@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
@@ -178,5 +179,78 @@ void main() {
       expect(find.text(heading), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('Cover fitting, corner swap, favourites and zoom are saved', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+    final db = Library(sqlite3.openInMemory());
+    addTearDown(db.db.dispose);
+    final item = Entry(
+      title: 'Моя обложка',
+      year: '2026',
+      score: 9.5,
+      notes: 'Заметка',
+    );
+    final image = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=',
+    );
+    db.save(item, image: image);
+
+    await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+    await tester.pumpAndSettle();
+    final rating = find.byTooltip('Личная оценка');
+    final add = find.byTooltip('Добавить в избранное');
+    expect(tester.widget<Image>(find.byType(Image)).fit, BoxFit.cover);
+    expect(tester.getCenter(rating).dx, lessThan(tester.getCenter(add).dx));
+
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    final remove = find.byTooltip('Убрать из избранного');
+    expect(remove, findsOneWidget);
+    expect(db.all().single.favorite, isTrue);
+    expect(db.all().single.notes, item.notes);
+    expect(db.cover(item.id), image);
+    expect(db.history(item.id), hasLength(1));
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendEventToBinding(
+      PointerScrollEvent(
+        kind: PointerDeviceKind.mouse,
+        position: tester.getCenter(find.byType(Image)),
+        scrollDelta: const Offset(0, -100),
+      ),
+    );
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    final saved = Preferences(db);
+    addTearDown(saved.dispose);
+    expect(saved.cardSize, CardSize.large);
+
+    await tester.tap(find.byTooltip('Настройки'));
+    await tester.pumpAndSettle();
+    final swap = find.text('Поменять оценку и сердце местами');
+    await tester.scrollUntilVisible(swap, 100);
+    await tester.tap(swap);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Заполнить'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Вписать').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Библиотека'));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<Image>(find.byType(Image)).fit, BoxFit.contain);
+    expect(
+      tester.getCenter(rating).dx,
+      greaterThan(tester.getCenter(remove).dx),
+    );
+    final reopened = Preferences(db);
+    addTearDown(reopened.dispose);
+    expect(reopened.ratingOnRight, isTrue);
+    expect(reopened.coverFit, BoxFit.contain);
   });
 }

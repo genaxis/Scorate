@@ -190,6 +190,32 @@ class Library {
       ]).first['present'] ==
       1;
 
+  void toggleFavorite(String id) {
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      final row = db.select(
+        'SELECT data FROM entries WHERE id=? AND deleted=0',
+        [id],
+      ).firstOrNull;
+      if (row != null) {
+        final fields = jsonDecode(row['data']) as Map<String, dynamic>;
+        fields['favorite'] = fields['favorite'] != true;
+        db.execute(
+          'UPDATE entries SET data=?,updated=max(?,updated+1) WHERE id=?',
+          [
+            jsonEncode(fields),
+            DateTime.now().toUtc().microsecondsSinceEpoch,
+            id,
+          ],
+        );
+      }
+      db.execute('COMMIT');
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
   // Avoid overwriting changes made after the batch started, including deletions.
   bool updateMetadata(
     Entry original,

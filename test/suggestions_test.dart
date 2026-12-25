@@ -155,7 +155,7 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        await tap('♥  Сериал');
+        await tap('Сериал');
         await tap('Автозаполнение');
         await tap('Выбранный сериал');
         await tap('Отмена');

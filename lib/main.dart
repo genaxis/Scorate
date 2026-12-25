@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart';
 
 import 'dart:async';
 import 'dart:io';
@@ -12,6 +13,7 @@ import 'preferences.dart';
 import 'catalog.dart';
 import 'batch.dart';
 import 'library.dart';
+import 'library_card.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,29 +36,35 @@ void main() {
   }
 }
 
-ThemeData design(Brightness brightness) {
+ThemeData design(Brightness brightness, {Color? accent}) {
   final dark = brightness == Brightness.dark;
-  final base = Color(dark ? 0xff191b1d : 0xfff8f6f0);
+  final base = Color(dark ? 0xff121416 : 0xfff8f6f0);
   final ink = Color(dark ? 0xfff3efe7 : 0xff252521);
-  final signal = Color(dark ? 0xffff946f : 0xffa93619);
+  final defaultAccent = Color(dark ? 0xffff946f : 0xffa93619);
+  final seeded = ColorScheme.fromSeed(
+    seedColor: accent ?? defaultAccent,
+    brightness: brightness,
+  );
+  final signal = accent == null ? defaultAccent : seeded.primary;
   const controlShape = RoundedRectangleBorder(
     borderRadius: BorderRadius.all(Radius.circular(4)),
   );
   const panelShape = RoundedRectangleBorder(
     borderRadius: BorderRadius.all(Radius.circular(6)),
   );
-  final scheme = ColorScheme.fromSeed(seedColor: signal, brightness: brightness)
-      .copyWith(
-        surface: base,
-        onSurface: ink,
-        primary: signal,
-        onPrimary: Color(dark ? 0xff291710 : 0xffffffff),
-        onSurfaceVariant: Color(dark ? 0xffb4b6b5 : 0xff62635e),
-        surfaceContainerLow: Color(dark ? 0xff202325 : 0xfffdfbf6),
-        surfaceContainer: Color(dark ? 0xff25282a : 0xfff0ede6),
-        surfaceContainerHighest: Color(dark ? 0xff2e3234 : 0xffeae7df),
-        outlineVariant: Color(dark ? 0xff3d4143 : 0xffd6d2c8),
-      );
+  final scheme = seeded.copyWith(
+    surface: base,
+    onSurface: ink,
+    primary: signal,
+    onPrimary: accent == null
+        ? Color(dark ? 0xff291710 : 0xffffffff)
+        : seeded.onPrimary,
+    onSurfaceVariant: Color(dark ? 0xffb4b6b5 : 0xff62635e),
+    surfaceContainerLow: Color(dark ? 0xff202325 : 0xfffdfbf6),
+    surfaceContainer: Color(dark ? 0xff25282a : 0xfff0ede6),
+    surfaceContainerHighest: Color(dark ? 0xff2e3234 : 0xffeae7df),
+    outlineVariant: Color(dark ? 0xff3d4143 : 0xffd6d2c8),
+  );
   final inputBorder = OutlineInputBorder(
     borderRadius: const BorderRadius.all(Radius.circular(4)),
     borderSide: BorderSide(color: scheme.outlineVariant),
@@ -132,8 +140,8 @@ class _ScorateState extends State<Scorate> {
       locale: Locale(prefs.lang),
       supportedLocales: const [Locale('ru'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: design(Brightness.light),
-      darkTheme: design(Brightness.dark),
+      theme: design(Brightness.light, accent: prefs.accent),
+      darkTheme: design(Brightness.dark, accent: prefs.accent),
       themeMode: ThemeMode.values.byName(prefs.mode),
       home: Home(widget.library, widget.folder, prefs),
     ),
@@ -737,163 +745,34 @@ class _HomeState extends State<Home> {
     );
   }
 
-  Widget card(Entry item, bool row) {
-    final image = db.cover(item.id);
-    final t = context.tr;
-    final scheme = Theme.of(context).colorScheme;
-    final placeholder = ColoredBox(
-      color: scheme.surfaceContainerHighest,
-      child: Center(
-        child: Text(
-          item.title.isEmpty ? '—' : item.title.characters.first.toUpperCase(),
-          style: TextStyle(
-            fontSize: row ? 23 : 62,
-            fontWeight: FontWeight.w600,
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-      ),
-    );
-    final cover = ColoredBox(
-      color: scheme.surfaceContainer,
-      child: image == null
-          ? placeholder
-          : Image.memory(
-              image,
-              fit: BoxFit.contain,
-              cacheWidth: 500,
-              errorBuilder: (_, _, _) => placeholder,
-            ),
-    );
-    final details = Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          '${item.favorite ? "♥  " : ""}${item.title}',
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 16,
-            height: 1.2,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        Text(
-          [
-            if (row) context.types[item.category],
-            if (item.year.isNotEmpty) item.year,
-            context.states[item.status],
-            if (item.total > 0)
-              '${item.progress}/${item.total}'
-            else if (item.progress > 0)
-              '${item.progress}',
-          ].join(' · '),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: context.muted, fontSize: 12),
-        ),
-        if (item.tags.isNotEmpty || item.genres.isNotEmpty)
-          Text(
-            item.tags.isNotEmpty ? item.tags : item.genres,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: context.muted, fontSize: 12),
-          ),
-        if (item.total > 0)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: LinearProgressIndicator(
-              value: (item.progress / item.total).clamp(0, 1),
-              minHeight: 2,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-      ],
-    );
-    final info = Row(
-      spacing: row ? 10 : 4,
-      children: [
-        if (row)
-          ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: SizedBox(width: 49, height: 66, child: cover),
-          ),
-        Expanded(child: details),
-        Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            if (item.score != null)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                decoration: BoxDecoration(
-                  color: prefs
-                      .score(context, item.score!)
-                      .withValues(alpha: .13),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-                child: Text(
-                  item.score!.toStringAsFixed(1),
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.bold,
-                    color: prefs.score(context, item.score!),
-                  ),
-                ),
-              ),
-            if (item.calculated != null)
-              Tooltip(
-                message: t('По критериям', 'Weighted rating'),
-                child: Text(
-                  'Σ ${item.calculated!.toStringAsFixed(1)}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: prefs.score(context, item.calculated!),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        SizedBox(
-          width: 28,
-          child: PopupMenuButton<int>(
-            tooltip: t('Действия', 'Actions'),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 125),
-            icon: const Icon(Icons.more_vert, size: 18),
-            onSelected: (v) => v == 0 ? edit(item) : remove(item),
-            itemBuilder: (_) => [
-              PopupMenuItem(value: 0, child: Text(t('Изменить', 'Edit'))),
-              PopupMenuItem(value: 1, child: Text(t('Удалить', 'Delete'))),
-            ],
-          ),
-        ),
-      ],
-    );
-    final caption = Padding(
-      padding: const EdgeInsets.only(left: 12, right: 8),
-      child: info,
-    );
-    return Material(
-      color: scheme.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(6),
-        side: BorderSide(color: scheme.outlineVariant),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => edit(item),
-        child: row
-            ? SizedBox(height: 96, child: caption)
-            : Column(
-                children: [
-                  Expanded(child: SizedBox.expand(child: cover)),
-                  SizedBox(height: 94, child: caption),
-                ],
-              ),
-      ),
-    );
+  Widget card(Entry item, bool row) => LibraryCard(
+    key: ValueKey(item.id),
+    item: item,
+    image: db.cover(item.id),
+    prefs: prefs,
+    row: row,
+    onEdit: () => edit(item),
+    onRemove: () => remove(item),
+    onToggleFavorite: () {
+      db.toggleFavorite(item.id);
+      reload();
+    },
+  );
+
+  void zoomCards(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent ||
+        !HardwareKeyboard.instance.isControlPressed ||
+        event.scrollDelta.dy == 0) {
+      return;
+    }
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      final step = event.scrollDelta.dy < 0 ? 1 : -1;
+      final index = (prefs.cardSize.index + step).clamp(
+        0,
+        CardSize.values.length - 1,
+      );
+      prefs.set('cardSize', CardSize.values[index].name);
+    });
   }
 
   Widget library(bool narrow, bool rowOnly) {
@@ -1056,80 +935,105 @@ class _HomeState extends State<Home> {
           ),
         ),
         Expanded(
-          child: CustomScrollView(
-            controller: scroll,
-            slivers: [
-              if (shown.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Icon(
-                            filters.active || search.text.isNotEmpty
-                                ? Icons.search_off
-                                : Icons.collections_bookmark_outlined,
-                            color: context.accent,
-                            size: 36,
-                          ),
-                        ),
-                        Text(
-                          filters.active || search.text.isNotEmpty
-                              ? t('Нет совпадений', 'No matches')
-                              : t('Здесь пока пусто', 'Nothing here yet'),
-                          style: Theme.of(context).textTheme.headlineSmall,
-                        ),
-                        const SizedBox(height: 18),
-                        if (!filters.active && search.text.isEmpty)
-                          Wrap(
-                            spacing: 12,
-                            runSpacing: 10,
-                            alignment: WrapAlignment.center,
-                            children: [
-                              FilledButton(
-                                onPressed: () => navigate(1),
-                                child: Text(
-                                  t('Найти в обзоре', 'Browse catalogue'),
-                                ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CustomScrollView(
+                controller: scroll,
+                slivers: [
+                  if (shown.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Icon(
+                                filters.active || search.text.isNotEmpty
+                                    ? Icons.search_off
+                                    : Icons.collections_bookmark_outlined,
+                                color: context.accent,
+                                size: 36,
                               ),
-                              OutlinedButton(
-                                onPressed: () => edit(),
-                                child: Text(t('Первая запись', 'First entry')),
+                            ),
+                            Text(
+                              filters.active || search.text.isNotEmpty
+                                  ? t('Нет совпадений', 'No matches')
+                                  : t('Здесь пока пусто', 'Nothing here yet'),
+                              style: Theme.of(context).textTheme.headlineSmall,
+                            ),
+                            const SizedBox(height: 18),
+                            if (!filters.active && search.text.isEmpty)
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 10,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  FilledButton(
+                                    onPressed: () => navigate(1),
+                                    child: Text(
+                                      t('Найти в обзоре', 'Browse catalogue'),
+                                    ),
+                                  ),
+                                  OutlinedButton(
+                                    onPressed: () => edit(),
+                                    child: Text(
+                                      t('Первая запись', 'First entry'),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                )
-              else if (row)
-                SliverList.separated(
-                  itemCount: shown.length,
-                  itemBuilder: (_, i) => card(shown[i], true),
-                  separatorBuilder: (_, i) => const SizedBox(height: 8),
-                )
-              else
-                SliverLayoutBuilder(
-                  builder: (_, constraints) {
-                    final width = constraints.crossAxisExtent;
-                    final columns = ((width + 16) / 210).floor().clamp(2, 8);
-                    final tileWidth = (width - (columns - 1) * 16) / columns;
-                    return SliverGrid.builder(
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: columns,
-                        mainAxisExtent: tileWidth * 1.5 + 94,
-                        crossAxisSpacing: 16,
-                        mainAxisSpacing: 16,
+                          ],
+                        ),
                       ),
+                    )
+                  else if (row)
+                    SliverList.separated(
                       itemCount: shown.length,
-                      itemBuilder: (_, i) => card(shown[i], false),
-                    );
-                  },
+                      itemBuilder: (_, i) => card(shown[i], true),
+                      separatorBuilder: (_, i) =>
+                          SizedBox(height: prefs.cardSpacing.toDouble()),
+                    )
+                  else
+                    SliverLayoutBuilder(
+                      builder: (_, constraints) {
+                        final width = constraints.crossAxisExtent;
+                        final gap = prefs.cardSpacing.toDouble();
+                        final columns =
+                            ((width + gap) / (prefs.cardSize.width + gap))
+                                .round()
+                                .clamp(2, 8);
+                        final tileWidth =
+                            (width - (columns - 1) * gap) / columns;
+                        final posterHeight = (tileWidth * 1.5).clamp(
+                          0.0,
+                          380.0,
+                        );
+                        return SliverGrid.builder(
+                          gridDelegate:
+                              SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: columns,
+                                mainAxisExtent:
+                                    posterHeight + LibraryCard.captionHeight,
+                                crossAxisSpacing: gap,
+                                mainAxisSpacing: gap,
+                              ),
+                          itemCount: shown.length,
+                          itemBuilder: (_, i) => card(shown[i], false),
+                        );
+                      },
+                    ),
+                  const SliverToBoxAdapter(child: SizedBox(height: 20)),
+                ],
+              ),
+              // Observe wheel events before the scroll view without blocking taps.
+              if (!row)
+                Listener(
+                  behavior: HitTestBehavior.translucent,
+                  onPointerSignal: zoomCards,
                 ),
-              const SliverToBoxAdapter(child: SizedBox(height: 20)),
             ],
           ),
         ),
