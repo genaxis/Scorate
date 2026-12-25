@@ -694,11 +694,15 @@ class _CatalogState extends State<Catalog> {
                     type = k;
                     run();
                   },
-                  style: TextButton.styleFrom(
-                    backgroundColor: k == type ? context.accent : null,
-                    foregroundColor: k == type
-                        ? Theme.of(context).colorScheme.onPrimary
-                        : context.muted,
+                  style: ButtonStyle(
+                    backgroundColor: k == type
+                        ? WidgetStatePropertyAll(
+                            context.accent.withValues(alpha: .10),
+                          )
+                        : null,
+                    foregroundColor: WidgetStatePropertyAll(
+                      k == type ? context.accent : context.muted,
+                    ),
                   ),
                   child: Text(k < 0 ? t('Другие', 'More') : context.types[k]),
                 ),

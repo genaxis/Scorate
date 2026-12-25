@@ -410,24 +410,28 @@ class _StatisticsPageState extends State<StatisticsPage> {
               message:
                   '${local.formatFullDate(date)} · ${context.tr("Действий", "Actions")}: $count',
               child: OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  minimumSize: Size.zero,
+                style: ButtonStyle(
+                  padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+                  minimumSize: const WidgetStatePropertyAll(Size.zero),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  backgroundColor: count == 0
-                      ? scheme.surfaceContainer
-                      : scheme.primary.withValues(
-                          alpha: count == 1
-                              ? .13
-                              : count <= 3
-                              ? .23
-                              : .34,
-                        ),
-                  foregroundColor: scheme.onSurface,
-                  side: BorderSide(
-                    color: selectedDay == day
-                        ? scheme.primary
-                        : scheme.outlineVariant,
+                  backgroundColor: WidgetStatePropertyAll(
+                    count == 0
+                        ? scheme.surfaceContainer
+                        : scheme.primary.withValues(
+                            alpha: count == 1
+                                ? .13
+                                : count <= 3
+                                ? .23
+                                : .34,
+                          ),
+                  ),
+                  foregroundColor: WidgetStatePropertyAll(scheme.onSurface),
+                  side: WidgetStatePropertyAll(
+                    BorderSide(
+                      color: selectedDay == day
+                          ? scheme.primary
+                          : scheme.outlineVariant,
+                    ),
                   ),
                 ),
                 onPressed: () => setState(() => selectedDay = day),

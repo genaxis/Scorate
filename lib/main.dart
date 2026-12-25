@@ -14,6 +14,7 @@ import 'dashboard.dart';
 import 'collection_store.dart';
 import 'collections_page.dart';
 import 'statistics.dart';
+import 'appearance.dart';
 import 'preferences.dart';
 import 'catalog.dart';
 import 'batch.dart';
@@ -51,9 +52,6 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     brightness: brightness,
   );
   final signal = accent == null ? defaultAccent : seeded.primary;
-  const controlShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.all(Radius.circular(4)),
-  );
   const panelShape = RoundedRectangleBorder(
     borderRadius: BorderRadius.all(Radius.circular(6)),
   );
@@ -71,7 +69,7 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     outlineVariant: Color(dark ? 0xff3d4143 : 0xffd6d2c8),
   );
   final inputBorder = OutlineInputBorder(
-    borderRadius: const BorderRadius.all(Radius.circular(4)),
+    borderRadius: BorderRadius.zero,
     borderSide: BorderSide(color: scheme.outlineVariant),
   );
   final overlay = WidgetStateProperty.resolveWith<Color?>((states) {
@@ -80,7 +78,7 @@ ThemeData design(Brightness brightness, {Color? accent}) {
       return scheme.onSurface.withValues(alpha: .09);
     }
     if (states.contains(WidgetState.hovered)) {
-      return scheme.onSurface.withValues(alpha: .045);
+      return Colors.transparent;
     }
     if (states.contains(WidgetState.focused)) {
       return scheme.primary.withValues(alpha: .13);
@@ -98,7 +96,8 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     scaffoldBackgroundColor: base,
     fontFamily: 'Segoe UI',
     fontFamilyFallback: const ['Segoe UI'],
-    hoverColor: scheme.onSurface.withValues(alpha: .045),
+    hoverColor: Colors.transparent,
+    focusColor: scheme.primary.withValues(alpha: .13),
     splashFactory: NoSplash.splashFactory,
     dialogTheme: DialogThemeData(
       shape: panelShape,
@@ -122,7 +121,25 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     iconButtonTheme: IconButtonThemeData(
       style: controls.copyWith(iconSize: const WidgetStatePropertyAll(19)),
     ),
-    segmentedButtonTheme: SegmentedButtonThemeData(style: controls),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: controls.copyWith(
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) &&
+                  !states.contains(WidgetState.disabled)
+              ? scheme.surfaceContainerHighest
+              : null,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) &&
+                  !states.contains(WidgetState.disabled)
+              ? scheme.primary
+              : null,
+        ),
+        side: WidgetStatePropertyAll(BorderSide(color: scheme.outlineVariant)),
+      ),
+    ),
     inputDecorationTheme: InputDecorationTheme(
       isDense: true,
       contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
@@ -186,6 +203,7 @@ class _ScorateState extends State<Scorate> {
       theme: design(Brightness.light, accent: prefs.accent),
       darkTheme: design(Brightness.dark, accent: prefs.accent),
       themeMode: ThemeMode.values.byName(prefs.mode),
+      scrollBehavior: const ScorateScrollBehavior(),
       builder: (_, child) => Listener(
         behavior: HitTestBehavior.translucent,
         onPointerDown: (_) =>
@@ -344,7 +362,7 @@ class _HomeState extends State<Home> {
     });
   }
 
-  void openLibrary({int status = -1, bool favorite = false}) {
+  void openContinuing() {
     resetScroll();
     setState(() {
       page = 0;
@@ -353,8 +371,7 @@ class _HomeState extends State<Home> {
       filters
         ..clear()
         ..sort = 0
-        ..status = status
-        ..favorite = favorite;
+        ..status = Filters.continuing;
     });
   }
 
@@ -572,7 +589,7 @@ class _HomeState extends State<Home> {
                   title: Text(t('Только избранное', 'Favourites only')),
                 ),
                 DropdownButton<int>(
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.zero,
                   isExpanded: true,
                   value: status,
                   items: [
@@ -672,10 +689,12 @@ class _HomeState extends State<Home> {
           message: labels[i],
           child: TextButton(
             onPressed: () => navigate(i, category),
-            style: TextButton.styleFrom(
-              minimumSize: const Size(0, 44),
-              padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 16),
-              foregroundColor: color,
+            style: ButtonStyle(
+              minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
+              padding: WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: narrow ? 10 : 16),
+              ),
+              foregroundColor: enabledColour(color),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -792,13 +811,17 @@ class _HomeState extends State<Home> {
       final active = category == i;
       return TextButton(
         onPressed: () => choose(i),
-        style: TextButton.styleFrom(
-          minimumSize: const Size(0, 36),
-          padding: EdgeInsets.symmetric(horizontal: narrow ? 8 : 13),
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(0, 36)),
+          padding: WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: narrow ? 8 : 13),
+          ),
           backgroundColor: active
-              ? context.accent.withValues(alpha: .14)
+              ? enabledColour(context.accent.withValues(alpha: .10))
               : null,
-          foregroundColor: active ? context.accent : context.muted,
+          foregroundColor: enabledColour(
+            active ? context.accent : context.muted,
+          ),
         ),
         child: Text(
           i < 0 ? t('Все', 'All') : context.types[i],
@@ -1225,8 +1248,8 @@ class _HomeState extends State<Home> {
                       .where((entry) => selectedIds.contains(entry.id))
                       .toList(),
                 ),
-          style: TextButton.styleFrom(
-            foregroundColor: Theme.of(context).colorScheme.error,
+          style: ButtonStyle(
+            foregroundColor: enabledColour(Theme.of(context).colorScheme.error),
           ),
           icon: const Icon(Icons.delete_outline, size: 17),
           label: Text(t('Удалить выбранные', 'Delete selected')),
@@ -1273,11 +1296,11 @@ class _HomeState extends State<Home> {
                   dashboardPage => Dashboard(
                     items: items,
                     ratingDates: db.ratingDates(),
-                    card: (entry) => card(entry, false),
+                    prefs: prefs,
+                    cover: db.cover,
                     onOpen: showEntry,
                     onDiscover: () => navigate(1),
-                    onContinue: () => openLibrary(status: Filters.continuing),
-                    onFavourites: () => openLibrary(favorite: true),
+                    onContinue: openContinuing,
                   ),
                   collectionsPage => CollectionsPage(
                     collections,
@@ -1390,8 +1413,10 @@ class _UndoNoticeState extends State<UndoNotice> {
           widget.close();
           widget.undo();
         },
-        style: TextButton.styleFrom(
-          foregroundColor: DefaultTextStyle.of(context).style.color,
+        style: ButtonStyle(
+          foregroundColor: WidgetStatePropertyAll(
+            DefaultTextStyle.of(context).style.color,
+          ),
         ),
         child: Text(context.tr('Вернуть', 'Undo')),
       ),

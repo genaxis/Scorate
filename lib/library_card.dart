@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
 import 'preferences.dart';
+import 'appearance.dart';
 
 class LibraryCard extends StatefulWidget {
   const LibraryCard({
@@ -42,11 +43,13 @@ class _LibraryCardState extends State<LibraryCard> {
     tooltip: context.tr('Редактировать запись', 'Edit entry'),
     icon: const Icon(Icons.edit_outlined),
     onPressed: widget.onEdit,
-    style: IconButton.styleFrom(
-      backgroundColor: onCover ? const Color(0xe0212325) : null,
-      foregroundColor: onCover ? Colors.white : context.muted,
-      minimumSize: const Size.square(34),
-      padding: EdgeInsets.zero,
+    style: ButtonStyle(
+      backgroundColor: onCover
+          ? const WidgetStatePropertyAll(Color(0xe0212325))
+          : null,
+      foregroundColor: enabledColour(onCover ? Colors.white : context.muted),
+      minimumSize: const WidgetStatePropertyAll(Size.square(34)),
+      padding: const WidgetStatePropertyAll(EdgeInsets.zero),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     ),
   );
@@ -57,7 +60,7 @@ class _LibraryCardState extends State<LibraryCard> {
         : context.tr('Выделить запись', 'Select entry'),
     child: Material(
       color: const Color(0xe0212325),
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: BorderRadius.zero,
       child: SizedBox.square(
         dimension: 32,
         child: Checkbox(
@@ -82,15 +85,19 @@ class _LibraryCardState extends State<LibraryCard> {
       isSelected: selected,
       icon: const Icon(Icons.favorite_border),
       selectedIcon: const Icon(Icons.favorite),
-      style: IconButton.styleFrom(
-        backgroundColor: onCover ? const Color(0xe0212325) : null,
-        foregroundColor: selected
-            ? const Color(0xffef454d)
-            : onCover
-            ? Colors.white
-            : context.muted,
-        minimumSize: const Size.square(34),
-        padding: EdgeInsets.zero,
+      style: ButtonStyle(
+        backgroundColor: onCover
+            ? const WidgetStatePropertyAll(Color(0xe0212325))
+            : null,
+        foregroundColor: enabledColour(
+          selected
+              ? const Color(0xffef454d)
+              : onCover
+              ? Colors.white
+              : context.muted,
+        ),
+        minimumSize: const WidgetStatePropertyAll(Size.square(34)),
+        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
     );
@@ -229,7 +236,6 @@ class _LibraryCardState extends State<LibraryCard> {
     final calculated = item.calculated;
     final metadata = [
       if (prefs.showYear && item.year.isNotEmpty) item.year,
-      if (prefs.showCategory) context.types[item.category],
       if (item.total > 0)
         '${item.progress}/${item.total}'
       else if (item.progress > 0)

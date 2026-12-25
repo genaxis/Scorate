@@ -83,6 +83,24 @@ enum CardSize {
   final double width;
 }
 
+enum DashboardSection {
+  inProgress,
+  planned,
+  recentlyAdded,
+  recentlyRated,
+  favourites;
+
+  String label(BuildContext context) => switch (this) {
+    inProgress => context.tr('В процессе', 'In progress'),
+    planned => context.tr('В планах', 'Planned'),
+    recentlyAdded => context.tr('Недавно добавленные', 'Recently added'),
+    recentlyRated => context.tr('Недавно оценённые', 'Recently rated'),
+    favourites => context.tr('Избранное', 'Favourites'),
+  };
+
+  String get preferenceKey => 'dashboard_$name';
+}
+
 class Preferences extends ChangeNotifier {
   final Library library;
   final values = <String, String>{};
@@ -185,8 +203,11 @@ class Preferences extends ChangeNotifier {
       (int.tryParse(values['cardSpacing'] ?? '') ?? 16).clamp(8, 24);
   bool get showYear => values['showYear'] != 'false';
   bool get showStatus => values['showStatus'] != 'false';
-  bool get showCategory => values['showCategory'] != 'false';
   bool get animateCards => values['animateCards'] != 'false';
+  bool showDashboardSection(DashboardSection section) =>
+      (values[section.preferenceKey] ??
+          (section == DashboardSection.favourites ? 'false' : 'true')) ==
+      'true';
   Color? get accent => readColor('accent');
 
   Color? readColor(String key) => parseColour(values[key]);
@@ -654,7 +675,7 @@ class Settings extends StatelessWidget {
       children: [
         Expanded(child: Text(name)),
         DropdownButton<String>(
-          borderRadius: BorderRadius.circular(4),
+          borderRadius: BorderRadius.zero,
           value: value,
           items: [
             for (final e in labels.entries)
@@ -779,11 +800,6 @@ class Settings extends StatelessWidget {
         ),
         toggle(t('Показывать год', 'Show year'), 'showYear', prefs.showYear),
         toggle(
-          t('Показывать категорию', 'Show category'),
-          'showCategory',
-          prefs.showCategory,
-        ),
-        toggle(
           t('Показывать статус', 'Show status'),
           'showStatus',
           prefs.showStatus,
@@ -793,6 +809,14 @@ class Settings extends StatelessWidget {
           'animateCards',
           prefs.animateCards,
         ),
+        const Divider(),
+        label(t('БЛОКИ ГЛАВНОЙ', 'HOME SECTIONS')),
+        for (final section in DashboardSection.values)
+          toggle(
+            section.label(context),
+            section.preferenceKey,
+            prefs.showDashboardSection(section),
+          ),
         const Divider(),
         label(t('ОЦЕНКИ', 'RATINGS')),
         ListTile(

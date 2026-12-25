@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'library.dart';
 import 'local_cover.dart';
+import 'appearance.dart';
 import 'preferences.dart';
 import 'entry_details.dart' show RatingHistory;
 
@@ -446,7 +447,7 @@ class _EditorState extends State<Editor> {
     int value,
     ValueChanged<int> update,
   ) => DropdownButtonFormField<int>(
-    borderRadius: BorderRadius.circular(4),
+    borderRadius: BorderRadius.zero,
     key: ValueKey((label, value)),
     initialValue: value,
     isExpanded: true,
@@ -759,8 +760,10 @@ class _EditorState extends State<Editor> {
                       Navigator.pop(context);
                     }
                   },
-            style: TextButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.error,
+            style: ButtonStyle(
+              foregroundColor: enabledColour(
+                Theme.of(context).colorScheme.error,
+              ),
             ),
             icon: const Icon(Icons.delete_outline),
             label: Text(context.tr('Удалить', 'Delete')),

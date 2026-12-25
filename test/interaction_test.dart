@@ -4,11 +4,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scorate/dashboard.dart';
 import 'package:scorate/collection_store.dart';
 import 'package:scorate/library.dart';
+import 'package:scorate/library_card.dart';
 import 'package:scorate/main.dart';
 import 'package:scorate/preferences.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3;
@@ -358,7 +360,7 @@ void main() {
       }
 
       await tap(find.text('Выбрать случайно'));
-      await tap(find.text('Открыть запись'));
+      await tap(find.byTooltip('Открыть запись'));
       expect(find.text('Посмотреть позже'), findsOneWidget);
       await tap(find.byType(BackButton));
 
@@ -566,6 +568,95 @@ void main() {
             .onPressed,
         isNull,
       );
+    },
+  );
+
+  testWidgets(
+    'Home modules are optional and use compact rows without library cards',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final db = Library(sqlite3.openInMemory());
+      addTearDown(db.db.dispose);
+      final prefs = Preferences(db);
+      addTearDown(prefs.dispose);
+      prefs.set('startPage', 'dashboard');
+      db.save(
+        Entry(title: 'Избранный фильм', favorite: true, score: 9, status: 1),
+      );
+      db.save(Entry(title: 'Вечерний фильм'));
+      await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+      await tester.pumpAndSettle();
+      expect(find.text('Избранное'), findsNothing);
+      expect(find.byType(LibraryCard), findsNothing);
+      expect(find.text('В планах'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Настройки'));
+      await tester.pumpAndSettle();
+      final favourites = find.widgetWithText(SwitchListTile, 'Избранное');
+      await tester.scrollUntilVisible(favourites, 150);
+      await tester.tap(favourites);
+      await tester.pumpAndSettle();
+      final planned = find.widgetWithText(SwitchListTile, 'В планах');
+      await tester.ensureVisible(planned);
+      await tester.pumpAndSettle();
+      await tester.tap(planned);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Главная'));
+      await tester.pumpAndSettle();
+      expect(find.text('Избранное'), findsOneWidget);
+      expect(find.text('В планах'), findsNothing);
+      expect(find.text('Показать в библиотеке'), findsOneWidget);
+      expect(find.byType(LibraryCard), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Desktop scrollbar has a separate gutter and the wheel still scrolls covers',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(890, 620);
+      addTearDown(tester.view.reset);
+      final db = Library(sqlite3.openInMemory());
+      addTearDown(db.db.dispose);
+      for (var i = 0; i < 18; i++) {
+        db.save(Entry(title: 'Запись $i'));
+      }
+      await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+      await tester.pumpAndSettle();
+
+      final grid = find.byType(CustomScrollView);
+      final scrollbar = find
+          .descendant(of: grid, matching: find.byType(RawScrollbar))
+          .first;
+      final viewport = find
+          .descendant(of: scrollbar, matching: find.byType(Viewport))
+          .first;
+      final track = tester.getRect(scrollbar);
+      final content = tester.getRect(viewport);
+      expect(track.right - content.right, 12);
+      expect(
+        find.descendant(
+          of: find.byType(LibraryCard),
+          matching: find.text('Фильмы'),
+        ),
+        findsNothing,
+      );
+      final scroll = tester.state<ScrollableState>(
+        find.descendant(of: grid, matching: find.byType(Scrollable)).first,
+      );
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          kind: PointerDeviceKind.mouse,
+          position: content.center,
+          scrollDelta: const Offset(0, 240),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, greaterThan(0));
     },
   );
 }
