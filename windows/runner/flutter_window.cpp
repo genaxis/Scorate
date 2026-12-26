@@ -33,26 +33,49 @@ bool FlutterWindow::OnCreate() {
   flutter::MethodChannel<> files(flutter_controller_->engine()->messenger(),
       "scorate/files", &flutter::StandardMethodCodec::GetInstance());
   files.SetMethodCallHandler([this](const auto& call, auto result) {
-    const bool save_png = call.method_name() == "saveTierPng";
-    if (!save_png && call.method_name() != "cover") {
+    const wchar_t* filter = nullptr;
+    const wchar_t* default_name = nullptr;
+    const wchar_t* extension = nullptr;
+    const auto& method = call.method_name();
+    if (method == "cover") {
+      filter = L"PNG, JPEG, WebP\0*.png;*.jpg;*.jpeg;*.webp\0\0";
+    } else if (method == "saveTierPng") {
+      filter = L"PNG\0*.png\0\0";
+      default_name = L"Scorate-tier-list.png";
+      extension = L"png";
+    } else if (method == "openLibraryCopy" || method == "saveLibraryCopy") {
+      filter = L"SQLite\0*.sqlite;*.sqlite3;*.db\0\0";
+      if (method == "saveLibraryCopy") {
+        default_name = L"Scorate-library.sqlite";
+        extension = L"sqlite";
+      }
+    } else if (method == "saveLibraryJson") {
+      filter = L"JSON\0*.json\0\0";
+      default_name = L"Scorate-library.json";
+      extension = L"json";
+    } else if (method == "saveLibraryCsv") {
+      filter = L"CSV\0*.csv\0\0";
+      default_name = L"Scorate-library.csv";
+      extension = L"csv";
+    } else {
       result->NotImplemented();
       return;
     }
+    const bool save = default_name != nullptr;
     wchar_t path[32768] = {};
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = GetHandle();
-    dialog.lpstrFilter = save_png ? L"PNG\0*.png\0\0"
-                                 : L"PNG, JPEG, WebP\0*.png;*.jpg;*.jpeg;*.webp\0\0";
+    dialog.lpstrFilter = filter;
     dialog.lpstrFile = path;
     dialog.nMaxFile = _countof(path);
     dialog.Flags = OFN_NOCHANGEDIR | OFN_EXPLORER |
-                   (save_png ? OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
-    if (save_png) {
-      wcscpy_s(path, L"Scorate-tier-list.png");
-      dialog.lpstrDefExt = L"png";
+                   (save ? OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
+    if (save) {
+      wcscpy_s(path, default_name);
+      dialog.lpstrDefExt = extension;
     }
-    if (save_png ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog)) {
+    if (save ? GetSaveFileNameW(&dialog) : GetOpenFileNameW(&dialog)) {
       result->Success(flutter::EncodableValue(Utf8FromUtf16(path)));
     } else if (CommDlgExtendedError() != 0) {
       result->Error("file_dialog", "Could not open the file dialog.");

@@ -109,12 +109,27 @@ class Preferences extends ChangeNotifier {
     library.db.execute(
       'CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, value TEXT NOT NULL)',
     );
-    for (final row in library.db.select('SELECT * FROM preferences')) {
-      values[row['name']] = row['value'];
-    }
+    _readValues();
   }
   late List<RatingRange> _ratingRanges = loadRatingRanges();
   List<RatingRange> get ratingRanges => _ratingRanges;
+
+  void _readValues() {
+    values
+      ..clear()
+      ..addAll({
+        for (final row in library.db.select(
+          'SELECT name,value FROM preferences',
+        ))
+          row['name'] as String: row['value'] as String,
+      });
+  }
+
+  void reload() {
+    _readValues();
+    _ratingRanges = loadRatingRanges();
+    notifyListeners();
+  }
 
   List<RatingRange> loadRatingRanges({bool defaultsOnly = false}) {
     final stored = values['ratingRanges'];
@@ -310,12 +325,14 @@ class Settings extends StatelessWidget {
   final Snapshots snapshots;
   final VoidCallback? manual;
   final bool failed;
+  final Widget dataActions;
   const Settings(
     this.prefs,
     this.snapshots,
     this.manual,
     this.failed, {
     super.key,
+    required this.dataActions,
   });
   Future<String?> chooseColor(
     BuildContext context,
@@ -900,6 +917,9 @@ class Settings extends StatelessWidget {
             ),
           ],
         ),
+        const Divider(),
+        label(t('ПЕРЕНОС БИБЛИОТЕКИ', 'LIBRARY TRANSFER')),
+        dataActions,
       ],
     );
   }

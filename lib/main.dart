@@ -22,6 +22,7 @@ import 'catalog.dart';
 import 'batch.dart';
 import 'library.dart';
 import 'library_card.dart';
+import 'library_data_actions.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -1336,6 +1337,12 @@ class _HomeState extends State<Home> {
                       snapshots,
                       copying ? null : () => backup(manual: true),
                       failed,
+                      dataActions: LibraryDataActions(widget.folder, () {
+                        prefs.reload();
+                        filters.clear();
+                        selectedIds.clear();
+                        reload();
+                      }),
                     ),
                     dashboardPage => Dashboard(
                       items: items,

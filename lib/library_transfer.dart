@@ -1,0 +1,427 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:sqlite3/sqlite3.dart';
+
+import 'collection_store.dart';
+import 'library.dart';
+import 'preferences.dart';
+import 'rankings_store.dart';
+
+enum LibraryExport { sqlite, json, csv }
+
+class LiveLibraryFile implements Exception {
+  const LiveLibraryFile();
+}
+
+class PreparedLibraryCopy {
+  const PreparedLibraryCopy._(
+    this.path,
+    this.entries,
+    this.collections,
+    this.tierLists,
+  );
+  final String path;
+  final int entries, collections, tierLists;
+
+  Future<void> discard() => File(path).parent.delete(recursive: true);
+}
+
+class LibraryTransfer {
+  LibraryTransfer(this.folder);
+  final Directory folder;
+
+  String get databasePath => '${folder.path}/library.sqlite';
+
+  Future<void> export(String destination, LibraryExport format) {
+    final source = databasePath;
+    return Isolate.run(() => _export(source, destination, format));
+  }
+
+  Future<PreparedLibraryCopy> prepareRestore(String path) {
+    final source = databasePath;
+    final workspace = folder.path;
+    return Isolate.run(() => _prepareCopy(source, path, workspace));
+  }
+
+  Future<String> restore(PreparedLibraryCopy copy) {
+    final source = databasePath;
+    final backups = '${folder.path}/Backups';
+    final staged = copy.path;
+    return Isolate.run(() => _restore(source, staged, backups));
+  }
+}
+
+// Only known data is copied. A supplied file never provides the destination
+// schema, SQL definitions, triggers, or indexes.
+const _tables = {
+  'entries': ['id', 'updated', 'deleted', 'data', 'cover', 'created'],
+  'history': ['id', 'changed', 'score'],
+  'preferences': ['name', 'value'],
+  'entry_activity': ['entry_id', 'changed', 'kind'],
+  'collection_groups': [
+    'id',
+    'name',
+    'description',
+    'franchise',
+    'by_year',
+    'cover',
+  ],
+  'collection_entries': ['group_id', 'entry_id', 'position'],
+  'tier_boards': ['id', 'name', 'data'],
+  'duel_votes': ['id', 'winner', 'loser'],
+};
+
+String _canonicalPath(String path) {
+  final file = File(path).absolute;
+  final resolved = file.existsSync()
+      ? file.resolveSymbolicLinksSync()
+      : '${file.parent.resolveSymbolicLinksSync()}${Platform.pathSeparator}${file.uri.pathSegments.last}';
+  return Platform.isWindows ? resolved.toLowerCase() : resolved;
+}
+
+void _protectLiveFile(String live, String candidate) {
+  final target = _canonicalPath(candidate);
+  for (final protected in [live, '$live-wal', '$live-shm', '$live-journal']) {
+    if (target == _canonicalPath(protected) ||
+        (File(candidate).existsSync() &&
+            File(protected).existsSync() &&
+            FileSystemEntity.identicalSync(candidate, protected))) {
+      throw const LiveLibraryFile();
+    }
+  }
+}
+
+Database _open(String path, OpenMode mode) {
+  configureStorage();
+  final db = sqlite3.open(path, mode: mode, uri: true);
+  db.execute('PRAGMA busy_timeout=5000');
+  db.execute('PRAGMA trusted_schema=OFF');
+  return db;
+}
+
+void _initializeSchema(Database db) {
+  final library = Library(db);
+  Preferences(library).dispose();
+  CollectionStore(db);
+  RankingsStore(db);
+}
+
+void _attach(Database db, String path) {
+  final uri = File(path).absolute.uri.replace(queryParameters: {'mode': 'ro'});
+  db.execute('ATTACH DATABASE ? AS backup_data', [uri.toString()]);
+}
+
+Map<String, List<String>> _sourceTables(
+  Database db, {
+  required bool allowLegacy,
+}) {
+  final known = <String, List<String>>{};
+  for (final row in db.select(
+    'SELECT name,type,sql FROM backup_data.sqlite_master',
+  )) {
+    final name = row['name'] as String;
+    final type = row['type'] as String;
+    if (name.startsWith('sqlite_') || type == 'index') continue;
+    final columns = _tables[name];
+    final declaration = (row['sql'] as String?)?.trimLeft().toUpperCase() ?? '';
+    if (type != 'table' ||
+        columns == null ||
+        !declaration.startsWith('CREATE TABLE')) {
+      throw const FormatException('Unsupported backup schema.');
+    }
+    final present = db
+        .select('PRAGMA backup_data.table_info($name)')
+        .map((column) => column['name'] as String)
+        .toSet();
+    final expected = [
+      for (final column in columns)
+        if (!(allowLegacy &&
+            name == 'entries' &&
+            column == 'created' &&
+            !present.contains(column)))
+          column,
+    ];
+    if (expected.length != present.length || !present.containsAll(expected)) {
+      throw const FormatException('Unsupported backup columns.');
+    }
+    known[name] = expected;
+  }
+  if (!known.containsKey('entries') ||
+      !known.containsKey('history') ||
+      (!allowLegacy && known.length != _tables.length) ||
+      db.select('PRAGMA backup_data.quick_check').single.values.single !=
+          'ok') {
+    throw const FormatException('This file is not a valid Scorate backup.');
+  }
+  return known;
+}
+
+void _copyRows(Database db, Map<String, List<String>> tables) {
+  for (final table in tables.entries) {
+    final columns = table.value.join(',');
+    final order = table.key == 'history' || table.key == 'entry_activity'
+        ? ' ORDER BY rowid'
+        : '';
+    db.execute(
+      'INSERT INTO main.${table.key}($columns) SELECT $columns FROM backup_data.${table.key}$order',
+    );
+  }
+}
+
+void _validateContent(Database db) {
+  // Covers are intentionally excluded: large media files must not be loaded
+  // into memory when checking a backup.
+  final statement = db.prepare('SELECT id,updated,created,data FROM entries');
+  try {
+    final rows = statement.selectCursor();
+    while (rows.moveNext()) {
+      final item = Entry.read(rows.current);
+      if (item.title.trim().isEmpty ||
+          item.id.isEmpty ||
+          item.category < 0 ||
+          item.category >= categories.length ||
+          item.status < 0 ||
+          item.status >= statuses.length ||
+          (item.score != null &&
+              (!item.score!.isFinite || item.score! < 0 || item.score! > 10)) ||
+          item.criteria.values.any((pair) => pair.length != 2)) {
+        throw const FormatException('Invalid entry in backup.');
+      }
+    }
+  } finally {
+    statement.dispose();
+  }
+  if (db.select(
+        '''SELECT 1 FROM history
+      WHERE typeof(changed)!='integer' OR (score IS NOT NULL AND
+      (typeof(score) NOT IN ('real','integer') OR score<0 OR score>10)) LIMIT 1''',
+      ).isNotEmpty ||
+      db.select(
+        '''SELECT 1 FROM entry_activity
+      WHERE typeof(changed)!='integer' OR kind NOT IN ('progress','completed') LIMIT 1''',
+      ).isNotEmpty) {
+    throw const FormatException('Invalid history in backup.');
+  }
+  final preferences = {
+    for (final row in db.select('SELECT name,value FROM preferences'))
+      row['name'] as String: row['value'] as String,
+  };
+  if (!const [
+        'dark',
+        'light',
+        'system',
+      ].contains(preferences['mode'] ?? 'dark') ||
+      !const ['ru', 'en'].contains(preferences['lang'] ?? 'ru')) {
+    throw const FormatException('Invalid settings in backup.');
+  }
+  for (final row in db.select('SELECT id,name,data FROM tier_boards')) {
+    TierBoard.read(row);
+  }
+}
+
+PreparedLibraryCopy _prepareCopy(String live, String source, String folder) {
+  _protectLiveFile(live, source);
+  final workspace = Directory(folder).createTempSync('Scorate-Restore-');
+  final path = '${workspace.path}/copy.sqlite';
+  try {
+    final staged = _open(path, OpenMode.readWriteCreate);
+    try {
+      _initializeSchema(staged);
+      _attach(staged, source);
+      staged.execute('BEGIN');
+      try {
+        _copyRows(staged, _sourceTables(staged, allowLegacy: true));
+        _validateContent(staged);
+        staged.execute('COMMIT');
+      } catch (_) {
+        staged.execute('ROLLBACK');
+        rethrow;
+      }
+      staged.execute('DETACH DATABASE backup_data');
+      // Fill creation dates for backups written before this field existed.
+      Library(staged);
+      int count(String sql) => staged.select(sql).single.values.single as int;
+      return PreparedLibraryCopy._(
+        path,
+        count('SELECT count(*) FROM entries WHERE deleted=0'),
+        count('SELECT count(*) FROM collection_groups'),
+        count('SELECT count(*) FROM tier_boards'),
+      );
+    } finally {
+      staged.dispose();
+    }
+  } catch (_) {
+    workspace.deleteSync(recursive: true);
+    rethrow;
+  }
+}
+
+String _restore(String live, String staged, String backups) {
+  _protectLiveFile(live, staged);
+  final recovery =
+      '$backups/before-restore-${DateTime.now().microsecondsSinceEpoch}-$pid.sqlite';
+  final db = _open(live, OpenMode.readWrite);
+  try {
+    _initializeSchema(db);
+    _attach(db, staged);
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      final tables = _sourceTables(db, allowLegacy: false);
+      Directory(backups).createSync(recursive: true);
+      // The write reservation keeps another app window from editing between
+      // taking the old snapshot and committing the replacement.
+      writeSnapshots(live, [recovery]);
+      for (final table in _tables.keys) {
+        db.execute('DELETE FROM main.$table');
+      }
+      _copyRows(db, tables);
+      _validateContent(db);
+      db.execute('COMMIT');
+      return recovery;
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  } finally {
+    db.dispose();
+  }
+}
+
+Future<void> _export(
+  String live,
+  String destination,
+  LibraryExport format,
+) async {
+  _protectLiveFile(live, destination);
+  final workspace = File(
+    destination,
+  ).absolute.parent.createTempSync('.scorate-export-');
+  final staged = File('${workspace.path}/export');
+  try {
+    if (format == LibraryExport.sqlite) {
+      writeSnapshots(live, [staged.path]);
+    } else {
+      final db = _open(live, OpenMode.readOnly);
+      try {
+        db.execute('BEGIN');
+        switch (format) {
+          case LibraryExport.json:
+            await staged.writeAsString(_jsonExport(db), flush: true);
+          case LibraryExport.csv:
+            await _csvExport(db, staged);
+          case LibraryExport.sqlite:
+            throw StateError('Expected a text export.');
+        }
+      } finally {
+        db.dispose();
+      }
+    }
+    staged.renameSync(destination);
+  } finally {
+    workspace.deleteSync(recursive: true);
+  }
+}
+
+List<Entry> _exportEntries(Database db) => db
+    .select(
+      'SELECT id,updated,created,data FROM entries WHERE deleted=0 ORDER BY created,id',
+    )
+    .map(Entry.read)
+    .toList();
+
+String _date(int time) =>
+    DateTime.fromMicrosecondsSinceEpoch(time, isUtc: true).toIso8601String();
+
+String _jsonExport(Database db) {
+  final history = <String, List<Map<String, Object?>>>{};
+  for (final row in db.select(
+    '''SELECT h.id,h.changed,h.score FROM history h
+    JOIN entries e ON e.id=h.id WHERE e.deleted=0 ORDER BY h.changed,h.rowid''',
+  )) {
+    history.putIfAbsent(row['id'] as String, () => []).add({
+      'date': _date(row['changed'] as int),
+      'score': row['score'],
+    });
+  }
+  return const JsonEncoder.withIndent('  ').convert({
+    'format': 'scorate-library',
+    'version': 1,
+    'exportedAt': DateTime.now().toUtc().toIso8601String(),
+    'entries': [
+      for (final item in _exportEntries(db))
+        {
+          'id': item.id,
+          'createdAt': _date(item.created),
+          'updatedAt': _date(item.updated),
+          ...item.fields,
+          'ratingHistory': history[item.id] ?? const [],
+        },
+    ],
+  });
+}
+
+String _csvCell(Object? value) {
+  var text = value?.toString() ?? '';
+  // Quoting alone does not stop spreadsheets from interpreting a text formula.
+  if (value is String &&
+      RegExp(r'^[\s\uFEFF]*[=+@-]|^[\t\r\n]').hasMatch(text)) {
+    text = "'$text";
+  }
+  return '"${text.replaceAll('"', '""')}"';
+}
+
+Future<void> _csvExport(Database db, File file) async {
+  final writer = file.openWrite();
+  void row(List<Object?> values) =>
+      writer.write('${values.map(_csvCell).join(',')}\r\n');
+  try {
+    writer.write('\uFEFF');
+    row([
+      'id',
+      'title',
+      'category',
+      'status',
+      'score',
+      'weighted_score',
+      'year',
+      'genres',
+      'credits',
+      'description',
+      'notes',
+      'tags',
+      'favorite',
+      'progress',
+      'total',
+      'source',
+      'created_at',
+      'updated_at',
+    ]);
+    for (final item in _exportEntries(db)) {
+      row([
+        item.id,
+        item.title,
+        categories[item.category],
+        statuses[item.status],
+        item.score,
+        item.calculated,
+        item.year,
+        item.genres,
+        item.credits,
+        item.description,
+        item.notes,
+        item.tags,
+        item.favorite,
+        item.progress,
+        item.total,
+        item.source,
+        _date(item.created),
+        _date(item.updated),
+      ]);
+    }
+    await writer.flush();
+  } finally {
+    await writer.close();
+  }
+}

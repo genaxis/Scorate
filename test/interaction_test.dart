@@ -600,12 +600,16 @@ void main() {
 
       await tester.tap(find.byTooltip('Настройки'));
       await tester.pumpAndSettle();
+      final settingsScroll = find.descendant(
+        of: find.byType(Settings),
+        matching: find.byType(Scrollable),
+      ).first;
       final favourites = find.widgetWithText(SwitchListTile, 'Избранное');
-      await tester.scrollUntilVisible(favourites, 150);
+      await tester.scrollUntilVisible(favourites, 150, scrollable: settingsScroll);
       await tester.tap(favourites);
       await tester.pumpAndSettle();
       final planned = find.widgetWithText(SwitchListTile, 'В планах');
-      await tester.ensureVisible(planned);
+      await tester.scrollUntilVisible(planned, -120, scrollable: settingsScroll);
       await tester.pumpAndSettle();
       await tester.tap(planned);
       await tester.pumpAndSettle();
