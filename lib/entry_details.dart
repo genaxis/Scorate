@@ -14,14 +14,12 @@ class EntryDetails extends StatefulWidget {
     required this.library,
     required this.prefs,
     required this.onEdit,
-    required this.onTrackingChanged,
   });
 
   final String id;
   final Library library;
   final Preferences prefs;
   final Future<void> Function(Entry) onEdit;
-  final VoidCallback onTrackingChanged;
 
   @override
   State<EntryDetails> createState() => _EntryDetailsState();
@@ -32,10 +30,6 @@ class _EntryDetailsState extends State<EntryDetails> {
 
   Future<void> edit(Entry item) async {
     await widget.onEdit(item);
-    refresh();
-  }
-
-  void refresh() {
     if (!mounted) return;
     final updated = widget.library.find(widget.id);
     if (updated == null) {
@@ -207,28 +201,6 @@ class _EntryDetailsState extends State<EntryDetails> {
                                           value: (item.progress / item.total)
                                               .clamp(0, 1),
                                         ),
-                                      TextButton.icon(
-                                        onPressed: () async {
-                                          if (await editProgress(
-                                                context,
-                                                widget.library,
-                                                item,
-                                              ) &&
-                                              mounted) {
-                                            widget.onTrackingChanged();
-                                            refresh();
-                                          }
-                                        },
-                                        icon: const Icon(
-                                          Icons.timelapse_outlined,
-                                        ),
-                                        label: Text(
-                                          t(
-                                            'Обновить прогресс',
-                                            'Update progress',
-                                          ),
-                                        ),
-                                      ),
                                       Wrap(
                                         spacing: 24,
                                         runSpacing: 8,

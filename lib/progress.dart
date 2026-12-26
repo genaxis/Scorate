@@ -21,47 +21,34 @@ String progressLabel(BuildContext context, int category, Tracking value) {
   ].join(' · ');
 }
 
-Future<bool> editProgress(
+Future<Tracking?> editProgress(
   BuildContext context,
-  Library library,
-  Entry item,
-) async {
-  final value = await showDialog<Tracking>(
-    context: context,
-    builder: (_) => _ProgressDialog(item),
-  );
-  if (value == null || !context.mounted) return false;
-  final t = context.tr;
-  String message;
-  try {
-    if (library.updateTracking(item, value)) return true;
-    message = t(
-      'Запись изменилась. Откройте прогресс снова.',
-      'This entry changed. Open the progress dialog again.',
-    );
-  } catch (_) {
-    message = t('Не удалось сохранить прогресс', 'Could not save progress');
-  }
-  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-  return true; // Refresh stale data as well as successful saves.
-}
+  int category,
+  Tracking initial,
+) => showDialog<Tracking>(
+  context: context,
+  builder: (_) => _ProgressDialog(category, initial),
+);
 
 class _ProgressDialog extends StatefulWidget {
-  const _ProgressDialog(this.item);
-  final Entry item;
+  const _ProgressDialog(this.category, this.initial);
+  final int category;
+  final Tracking initial;
 
   @override
   State<_ProgressDialog> createState() => _ProgressDialogState();
 }
 
 class _ProgressDialogState extends State<_ProgressDialog> {
-  late int status = widget.item.status;
-  late final progress = TextEditingController(text: '${widget.item.progress}');
+  late int status = widget.initial.status;
+  late final progress = TextEditingController(
+    text: '${widget.initial.progress}',
+  );
   late final total = TextEditingController(
-    text: widget.item.total == 0 ? '' : '${widget.item.total}',
+    text: widget.initial.total == 0 ? '' : '${widget.initial.total}',
   );
   late final season = TextEditingController(
-    text: widget.item.season == 0 ? '' : '${widget.item.season}',
+    text: widget.initial.season == 0 ? '' : '${widget.initial.season}',
   );
   String? error;
 
@@ -89,7 +76,7 @@ class _ProgressDialogState extends State<_ProgressDialog> {
       progress: number(progress) ?? -1,
       total: number(total) ?? -1,
     );
-    if (!validTracking(widget.item.category, value)) {
+    if (!validTracking(widget.category, value)) {
       setState(() {
         error = context.tr(
           'Проверьте сезон, прогресс и общее количество.',
@@ -104,7 +91,7 @@ class _ProgressDialogState extends State<_ProgressDialog> {
   @override
   Widget build(BuildContext context) {
     final t = context.tr;
-    final item = widget.item;
+    final item = widget.initial;
     return AlertDialog(
       title: Text(t('Обновить прогресс', 'Update progress')),
       scrollable: true,
@@ -115,7 +102,6 @@ class _ProgressDialogState extends State<_ProgressDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 10,
           children: [
-            Text(item.title),
             DropdownButtonFormField<int>(
               key: ValueKey(status),
               initialValue: status,
@@ -126,7 +112,7 @@ class _ProgressDialogState extends State<_ProgressDialog> {
               ],
               onChanged: (value) => setState(() => status = value!),
             ),
-            if (tracksSeasons(item.category)) ...[
+            if (tracksSeasons(widget.category)) ...[
               field(t('Сезон (необязательно)', 'Season (optional)'), season),
               if (item.season > 0 &&
                   item.season < 0x7fffffffffffffff &&
@@ -147,7 +133,10 @@ class _ProgressDialogState extends State<_ProgressDialog> {
               spacing: 8,
               children: [
                 Expanded(
-                  child: field(progressUnit(context, item.category), progress),
+                  child: field(
+                    progressUnit(context, widget.category),
+                    progress,
+                  ),
                 ),
                 IconButton(
                   tooltip: t('Прибавить 1', 'Add 1'),
@@ -195,7 +184,7 @@ class _ProgressDialogState extends State<_ProgressDialog> {
           onPressed: () => Navigator.pop(context),
           child: Text(t('Отмена', 'Cancel')),
         ),
-        FilledButton(onPressed: save, child: Text(t('Сохранить', 'Save'))),
+        FilledButton(onPressed: save, child: Text(t('Применить', 'Apply'))),
       ],
     );
   }

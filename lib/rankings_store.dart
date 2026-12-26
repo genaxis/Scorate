@@ -154,6 +154,39 @@ class RankingsStore {
   void deleteBoard(int id) =>
       db.execute('DELETE FROM tier_boards WHERE id=?', [id]);
 
+  // Called inside the transaction that merges the library entries.
+  void replaceEntry(String removed, String kept) {
+    for (final row in db.select('SELECT id,name,data FROM tier_boards')) {
+      final current = TierBoard.read(row);
+      if (!current.entries.contains(removed)) continue;
+      var alreadyPlaced = current.entries.contains(kept);
+      for (final list in [
+        current.pool,
+        ...current.ranks.map((rank) => rank.entries),
+      ]) {
+        final index = list.indexOf(removed);
+        if (index >= 0 && !alreadyPlaced) {
+          list[index] = kept;
+          alreadyPlaced = true;
+        }
+        list.removeWhere((id) => id == removed);
+      }
+      db.execute('UPDATE tier_boards SET data=? WHERE id=?', [
+        current.encode(),
+        current.id,
+      ]);
+    }
+    db.execute(
+      'DELETE FROM duel_votes WHERE (winner=? AND loser=?) OR (winner=? AND loser=?)',
+      [removed, kept, kept, removed],
+    );
+    db.execute('UPDATE duel_votes SET winner=? WHERE winner=?', [
+      kept,
+      removed,
+    ]);
+    db.execute('UPDATE duel_votes SET loser=? WHERE loser=?', [kept, removed]);
+  }
+
   DuelHistory duels() => DuelHistory([
     for (final row in db.select(
       'SELECT winner,loser FROM duel_votes ORDER BY id',

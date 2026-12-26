@@ -79,6 +79,7 @@ const _tables = {
     'cover',
   ],
   'collection_entries': ['group_id', 'entry_id', 'position'],
+  'collection_rules': ['group_id', 'data'],
   'tier_boards': ['id', 'name', 'data'],
   'duel_votes': ['id', 'winner', 'loser'],
 };
@@ -249,6 +250,7 @@ void _validateContent(Database db) {
   for (final row in db.select('SELECT id,name,data FROM tier_boards')) {
     TierBoard.read(row);
   }
+  CollectionStore(db).all();
 }
 
 PreparedLibraryCopy _prepareCopy(String live, String source, String folder) {
@@ -325,8 +327,9 @@ Future<void> _export(
   LibraryExport format,
 ) async {
   _protectLiveFile(live, destination);
-  final workspace = File(destination).absolute.parent
-      .createTempSync('.scorate-export-');
+  final workspace = File(
+    destination,
+  ).absolute.parent.createTempSync('.scorate-export-');
   final staged = File('${workspace.path}/export');
   try {
     if (format == LibraryExport.sqlite) {

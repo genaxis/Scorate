@@ -18,7 +18,65 @@ import 'package:sqlite3/sqlite3.dart' show sqlite3;
 void main() {
   configureStorage();
   testWidgets(
-    'Quick tracking saves episodes and records a repeat independently',
+    'Library tools save and apply a filter, create a smart collection and restore trash',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final library = Library(sqlite3.openInMemory());
+      addTearDown(library.db.dispose);
+      final deleted = Entry(title: 'Из корзины');
+      library.save(Entry(title: 'Найти меня'));
+      library.save(deleted);
+      library.deleteEntries([deleted.id]);
+      await tester.pumpWidget(Scorate(library, Directory.systemTemp));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> tool(String name) async {
+        await tap(find.byTooltip('Инструменты библиотеки'));
+        await tap(find.text(name));
+      }
+
+      final search = find.byType(TextField);
+      await tester.enterText(search, 'найти');
+      await tester.pumpAndSettle();
+      await tool('Сохранённые фильтры');
+      await tap(find.text('Сохранить текущий'));
+      await tester.enterText(find.byType(TextField).last, 'Поиск');
+      await tester.pumpAndSettle();
+      await tap(find.text('Сохранить'));
+      await tap(find.text('Закрыть'));
+
+      await tester.enterText(search, 'другое');
+      await tester.pumpAndSettle();
+      await tool('Сохранённые фильтры');
+      await tap(find.text('Поиск'));
+      expect(tester.widget<TextField>(search).controller!.text, 'найти');
+
+      await tool('Автоматические подборки');
+      await tap(find.text('Создать автоматическую подборку'));
+      await tester.enterText(find.byType(TextField).last, 'Автоподборка');
+      await tester.pumpAndSettle();
+      await tap(find.text('Сохранить'));
+      await tap(find.text('Автоподборка'));
+      expect(find.text('Найти меня'), findsOneWidget);
+
+      await tap(find.byTooltip('Библиотека'));
+      await tool('Корзина');
+      expect(find.text('Из корзины'), findsOneWidget);
+      await tap(find.byTooltip('Восстановить запись'));
+      expect(find.text('Корзина пуста.'), findsOneWidget);
+      await tap(find.text('Закрыть'));
+      expect(library.find(deleted.id), isNotNull);
+    },
+  );
+
+  testWidgets(
+    'Visible cover editor saves episodes and records a repeat only on save',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1;
@@ -43,29 +101,38 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tap(find.byTooltip('Обновить прогресс'));
+      Future<void> openProgress() async {
+        expect(find.byTooltip('Обновить прогресс'), findsNothing);
+        await tap(find.byTooltip('Редактировать запись'));
+        final button = find.byTooltip('Обновить прогресс');
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tap(button);
+      }
+
+      await openProgress();
       await tap(find.byTooltip('Прибавить 1'));
+      await tap(find.text('Применить'));
+      expect(library.find(item.id)?.progress, 1);
       await tap(find.text('Сохранить'));
       expect(library.find(item.id)?.progress, 2);
       expect(library.find(item.id)?.status, 1);
-      final beforeCompletion = library.find(item.id)!;
 
-      await tap(find.byTooltip('Обновить прогресс'));
+      await openProgress();
       await tap(find.text('В процессе').last);
       await tap(find.text('Завершено').last);
+      await tap(find.text('Применить'));
       await tap(find.text('Сохранить'));
       expect(library.find(item.id)?.status, 2);
-      expect(
-        library.updateTracking(beforeCompletion, beforeCompletion.tracking),
-        isFalse,
-      );
 
-      await tap(find.byTooltip('Обновить прогресс'));
+      await openProgress();
       await tap(find.text('Начать повторно с нуля'));
+      await tap(find.text('Отмена').last);
       await tap(find.text('Отмена'));
       expect(library.diary(item.id), hasLength(3));
-      await tap(find.byTooltip('Обновить прогресс'));
+      await openProgress();
       await tap(find.text('Начать повторно с нуля'));
+      await tap(find.text('Применить'));
       await tap(find.text('Сохранить'));
       expect(library.find(item.id)?.tracking, (
         status: 5,
@@ -82,8 +149,9 @@ void main() {
         5,
       ]);
 
-      await tap(find.byTooltip('Обновить прогресс'));
+      await openProgress();
       await tap(find.text('Следующий сезон'));
+      await tap(find.text('Применить'));
       await tap(find.text('Сохранить'));
       expect(library.find(item.id)?.tracking, (
         status: 5,
@@ -135,9 +203,7 @@ void main() {
       await mouse.moveTo(Offset.zero);
       await tester.ensureVisible(find.text('Мой фильм'));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Редактировать запись'), findsNothing);
-      await mouse.moveTo(tester.getCenter(find.text('Мой фильм')));
-      await tester.pumpAndSettle();
+      expect(find.byTooltip('Редактировать запись'), findsOneWidget);
       await tap(find.byTooltip('Редактировать запись'));
       await tap(find.text('Удалить'));
       await tap(find.text('Удалить').last);

@@ -1,6 +1,9 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:sqlite3/sqlite3.dart';
+
+import 'library_filters.dart';
 
 class CollectionGroup {
   const CollectionGroup({
@@ -10,11 +13,13 @@ class CollectionGroup {
     required this.franchise,
     required this.byYear,
     required this.hasCover,
+    this.rule,
   });
 
   final int id;
   final String name, description;
   final bool franchise, byYear, hasCover;
+  final FilterPreset? rule;
 }
 
 class CollectionStore {
@@ -26,6 +31,8 @@ class CollectionStore {
     db.execute('''CREATE TABLE IF NOT EXISTS collection_entries(
       group_id INTEGER NOT NULL, entry_id TEXT NOT NULL,
       position INTEGER NOT NULL, PRIMARY KEY(group_id,entry_id))''');
+    db.execute('''CREATE TABLE IF NOT EXISTS collection_rules(
+      group_id INTEGER PRIMARY KEY, data TEXT NOT NULL)''');
   }
 
   final Database db;
@@ -37,20 +44,26 @@ class CollectionStore {
     franchise: row['franchise'] == 1,
     byYear: row['by_year'] == 1,
     hasCover: row['has_cover'] == 1,
+    rule: row['rule'] == null
+        ? null
+        : FilterPreset.read(jsonDecode(row['rule']) as Map<String, dynamic>),
   );
 
   List<CollectionGroup> all() => db
       .select(
-        '''SELECT id,name,description,franchise,by_year,cover IS NOT NULL AS has_cover
-                 FROM collection_groups ORDER BY name COLLATE NOCASE,id''',
+        '''SELECT id,name,description,franchise,by_year,cover IS NOT NULL AS has_cover,
+                  r.data AS rule FROM collection_groups
+                  LEFT JOIN collection_rules r ON r.group_id=id
+                  ORDER BY name COLLATE NOCASE,id''',
       )
       .map(_group)
       .toList();
 
   CollectionGroup? find(int id) => db
       .select(
-        '''SELECT id,name,description,franchise,by_year,cover IS NOT NULL AS has_cover
-                 FROM collection_groups WHERE id=?''',
+        '''SELECT id,name,description,franchise,by_year,cover IS NOT NULL AS has_cover,
+                  r.data AS rule FROM collection_groups
+                  LEFT JOIN collection_rules r ON r.group_id=id WHERE id=?''',
         [id],
       )
       .map(_group)
@@ -87,6 +100,19 @@ class CollectionStore {
   void sortByYear(int id, bool byYear) => db.execute(
     'UPDATE collection_groups SET by_year=? WHERE id=?',
     [byYear ? 1 : 0, id],
+  );
+
+  void saveRule(String name, FilterPreset rule) => _transaction(() {
+    final id = save(name: name, description: '', franchise: false, cover: null);
+    db.execute('INSERT INTO collection_rules VALUES(?,?)', [
+      id,
+      jsonEncode(rule.data),
+    ]);
+  });
+
+  void updateRule(int id, FilterPreset rule) => db.execute(
+    'UPDATE collection_rules SET data=? WHERE group_id=?',
+    [jsonEncode(rule.data), id],
   );
 
   Map<String, int> _positions(int id, {bool activeOnly = false}) => {
@@ -165,6 +191,7 @@ class CollectionStore {
   });
 
   void remove(int id) => _transaction(() {
+    db.execute('DELETE FROM collection_rules WHERE group_id=?', [id]);
     db.execute('DELETE FROM collection_entries WHERE group_id=?', [id]);
     db.execute('DELETE FROM collection_groups WHERE id=?', [id]);
   });

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scorate/collection_store.dart';
 import 'package:scorate/library.dart';
+import 'package:scorate/library_filters.dart';
 import 'package:scorate/library_transfer.dart';
 import 'package:scorate/library_data_actions.dart';
 import 'package:scorate/preferences.dart';
@@ -49,6 +50,7 @@ void main() {
       final preferences = Preferences(library);
       addTearDown(preferences.dispose);
       preferences.set('mode', 'light');
+      preferences.setSavedFilters({'Сериалы': const FilterPreset(category: 1)});
 
       final groups = CollectionStore(library.db);
       final group = groups.save(
@@ -58,6 +60,7 @@ void main() {
         cover: cover,
       );
       groups.addMembers(group, [first.id, second.id]);
+      groups.saveRule('Сериалы', const FilterPreset(category: 1));
       final rankings = RankingsStore(library.db);
       final tier = rankings.createBoard('Топ');
       rankings.editBoard(tier, (board) => board.pool.add(first.id));
@@ -75,7 +78,7 @@ void main() {
         if (File(prepared.path).existsSync()) await prepared.discard();
       });
       expect(prepared.entries, 2);
-      expect(prepared.collections, 1);
+      expect(prepared.collections, 2);
       expect(prepared.tierLists, 1);
       expect(library.find(first.id)?.title, 'Новый вариант');
 
@@ -83,6 +86,7 @@ void main() {
       await prepared.discard();
       preferences.reload();
       expect(preferences.mode, 'light');
+      expect(preferences.savedFilters['Сериалы']?.category, 1);
       expect(library.find(first.id)?.title, 'Оригинал');
       expect(library.cover(first.id), cover);
       expect(library.history(first.id).single['score'], 9);
@@ -90,6 +94,15 @@ void main() {
       expect(library.diary(first.id).single.tracking, first.tracking);
       expect(groups.cover(group), cover);
       expect(groups.members(group), [first.id, second.id]);
+      expect(
+        groups
+            .all()
+            .singleWhere((group) => group.rule != null)
+            .rule!
+            .apply(library.all())
+            .map((entry) => entry.id),
+        [first.id],
+      );
       expect(rankings.board(tier)?.pool, [first.id]);
       expect(rankings.duels().standings[first.id]?.wins, 1);
       final previous = sqlite3.open(recovery, mode: OpenMode.readOnly);

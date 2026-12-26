@@ -31,6 +31,12 @@ class _CollectionsPageState extends State<CollectionsPage> {
   int? active;
   CollectionStore get store => widget.store;
 
+  String groupLabel(CollectionGroup group) => group.rule != null
+      ? context.tr('Автоматическая подборка', 'Smart collection')
+      : group.franchise
+      ? context.tr('Франшиза', 'Franchise')
+      : context.tr('Коллекция', 'Collection');
+
   Future<void> edit([CollectionGroup? group]) async {
     final id = await editCollection(context, store, group);
     if (mounted && id != null) setState(() => active = id);
@@ -141,11 +147,7 @@ class _CollectionsPageState extends State<CollectionsPage> {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      subtitle: Text(
-                        group.franchise
-                            ? t('Франшиза', 'Franchise')
-                            : t('Коллекция', 'Collection'),
-                      ),
+                      subtitle: Text(groupLabel(group)),
                       trailing: const Icon(Icons.chevron_right),
                       onTap: () => setState(() => active = group.id),
                     );
@@ -159,8 +161,10 @@ class _CollectionsPageState extends State<CollectionsPage> {
   Widget detail(CollectionGroup group) {
     final t = context.tr;
     final available = {for (final item in widget.items) item.id: item};
-    final entries = [for (final id in store.members(group.id)) ?available[id]];
-    if (group.byYear) {
+    final entries =
+        group.rule?.apply(widget.items) ??
+        [for (final id in store.members(group.id)) ?available[id]];
+    if (group.rule == null && group.byYear) {
       final positions = {
         for (var i = 0; i < entries.length; i++) entries[i].id: i,
       };
@@ -190,7 +194,7 @@ class _CollectionsPageState extends State<CollectionsPage> {
             if (entry.year.isNotEmpty) entry.year,
           ].join(' · '),
         ),
-        trailing: group.byYear
+        trailing: group.byYear || group.rule != null
             ? null
             : ReorderableDragStartListener(
                 index: index,
@@ -235,7 +239,7 @@ class _CollectionsPageState extends State<CollectionsPage> {
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   Text(
-                    '${group.franchise ? t("Франшиза", "Franchise") : t("Коллекция", "Collection")} · ${entries.length}',
+                    '${groupLabel(group)} · ${entries.length}',
                     style: TextStyle(color: context.muted),
                   ),
                 ],
@@ -256,11 +260,12 @@ class _CollectionsPageState extends State<CollectionsPage> {
           spacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            TextButton.icon(
-              onPressed: () => selectEntries(group.id),
-              icon: const Icon(Icons.checklist),
-              label: Text(t('Состав подборки', 'Manage entries')),
-            ),
+            if (group.rule == null)
+              TextButton.icon(
+                onPressed: () => selectEntries(group.id),
+                icon: const Icon(Icons.checklist),
+                label: Text(t('Состав подборки', 'Manage entries')),
+              ),
             IconButton(
               tooltip: t('Изменить подборку', 'Edit collection'),
               onPressed: () => edit(group),
@@ -271,22 +276,23 @@ class _CollectionsPageState extends State<CollectionsPage> {
               onPressed: () => remove(group),
               icon: const Icon(Icons.delete_outline),
             ),
-            SegmentedButton<bool>(
-              showSelectedIcon: false,
-              segments: [
-                ButtonSegment(
-                  value: false,
-                  label: Text(t('Вручную', 'Manual')),
-                ),
-                ButtonSegment(
-                  value: true,
-                  label: Text(t('По году выпуска', 'Release year')),
-                ),
-              ],
-              selected: {group.byYear},
-              onSelectionChanged: (order) =>
-                  setState(() => store.sortByYear(group.id, order.single)),
-            ),
+            if (group.rule == null)
+              SegmentedButton<bool>(
+                showSelectedIcon: false,
+                segments: [
+                  ButtonSegment(
+                    value: false,
+                    label: Text(t('Вручную', 'Manual')),
+                  ),
+                  ButtonSegment(
+                    value: true,
+                    label: Text(t('По году выпуска', 'Release year')),
+                  ),
+                ],
+                selected: {group.byYear},
+                onSelectionChanged: (order) =>
+                    setState(() => store.sortByYear(group.id, order.single)),
+              ),
           ],
         ),
         const Divider(),
@@ -294,13 +300,18 @@ class _CollectionsPageState extends State<CollectionsPage> {
           child: entries.isEmpty
               ? Center(
                   child: Text(
-                    t(
-                      'Выбери произведения из библиотеки.',
-                      'Select entries from the library.',
-                    ),
+                    group.rule != null
+                        ? t(
+                            'Нет записей по заданному фильтру.',
+                            'No entries match the filter.',
+                          )
+                        : t(
+                            'Выбери произведения из библиотеки.',
+                            'Select entries from the library.',
+                          ),
                   ),
                 )
-              : group.byYear
+              : group.byYear || group.rule != null
               ? ListView.builder(
                   itemCount: entries.length,
                   itemBuilder: (_, i) => tile(i),
@@ -414,22 +425,23 @@ class _CollectionEditorState extends State<_CollectionEditor> {
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 12,
             children: [
-              SegmentedButton<bool>(
-                showSelectedIcon: false,
-                selected: {franchise},
-                segments: [
-                  ButtonSegment(
-                    value: false,
-                    label: Text(t('Коллекция', 'Collection')),
-                  ),
-                  ButtonSegment(
-                    value: true,
-                    label: Text(t('Франшиза', 'Franchise')),
-                  ),
-                ],
-                onSelectionChanged: (kind) =>
-                    setState(() => franchise = kind.single),
-              ),
+              if (widget.group?.rule == null)
+                SegmentedButton<bool>(
+                  showSelectedIcon: false,
+                  selected: {franchise},
+                  segments: [
+                    ButtonSegment(
+                      value: false,
+                      label: Text(t('Коллекция', 'Collection')),
+                    ),
+                    ButtonSegment(
+                      value: true,
+                      label: Text(t('Франшиза', 'Franchise')),
+                    ),
+                  ],
+                  onSelectionChanged: (kind) =>
+                      setState(() => franchise = kind.single),
+                ),
               TextFormField(
                 autofocus: true,
                 initialValue: name,

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart' show sqlite3, OpenMode;
 import 'library.dart';
+import 'library_filters.dart';
 import 'appearance.dart';
 
 extension Language on BuildContext {
@@ -220,6 +221,25 @@ class Preferences extends ChangeNotifier {
   bool get showYear => values['showYear'] != 'false';
   bool get showStatus => values['showStatus'] != 'false';
   bool get animateCards => values['animateCards'] != 'false';
+  Map<String, FilterPreset> get savedFilters {
+    try {
+      final stored =
+          jsonDecode(values['savedFilters'] ?? '{}') as Map<String, dynamic>;
+      return stored.map(
+        (name, data) =>
+            MapEntry(name, FilterPreset.read(data as Map<String, dynamic>)),
+      );
+    } on FormatException {
+      return {};
+    } on TypeError {
+      return {};
+    }
+  }
+
+  void setSavedFilters(Map<String, FilterPreset> filters) => set(
+    'savedFilters',
+    jsonEncode(filters.map((name, filter) => MapEntry(name, filter.data))),
+  );
   bool showDashboardSection(DashboardSection section) =>
       (values[section.preferenceKey] ??
           (section == DashboardSection.favourites ? 'false' : 'true')) ==

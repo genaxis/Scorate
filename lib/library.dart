@@ -250,6 +250,12 @@ class Library {
       )
       .map(Entry.read)
       .toList();
+  List<Entry> trash() => db
+      .select(
+        'SELECT id,updated,created,data FROM entries WHERE deleted=1 ORDER BY updated DESC',
+      )
+      .map(Entry.read)
+      .toList();
   Entry? find(String id) => db
       .select(
         'SELECT id,updated,created,data FROM entries WHERE id=? AND deleted=0',
@@ -308,12 +314,25 @@ class Library {
         .toList();
   }
 
-  void save(Entry item, {Uint8List? image, bool clear = false}) {
+  bool save(
+    Entry item, {
+    Uint8List? image,
+    bool clear = false,
+    int? expectedVersion,
+  }) {
     db.execute('BEGIN IMMEDIATE');
     try {
-      final old = db.select('SELECT data,updated FROM entries WHERE id=?', [
-        item.id,
-      ]).firstOrNull;
+      final old = db.select(
+        'SELECT data,updated,deleted FROM entries WHERE id=?',
+        [item.id],
+      ).firstOrNull;
+      if (expectedVersion != null &&
+          (old == null ||
+              old['deleted'] != 0 ||
+              old['updated'] != expectedVersion)) {
+        db.execute('ROLLBACK');
+        return false;
+      }
       final timestamp = DateTime.now().toUtc().microsecondsSinceEpoch;
       final last = old?['updated'] as int? ?? 0;
       final now = timestamp > last ? timestamp : last + 1;
@@ -335,48 +354,70 @@ class Library {
       );
       _recordTracking(item.id, now, item.category, previous, item.tracking);
       db.execute('COMMIT');
+      return true;
     } catch (_) {
       db.execute('ROLLBACK');
       rethrow;
     }
   }
 
-  bool updateTracking(Entry original, Tracking value) {
-    if (!validTracking(original.category, value)) {
-      throw ArgumentError('Invalid progress or status');
+  void updateSelected(
+    Iterable<String> ids, {
+    int? status,
+    bool? favorite,
+    Set<String> addTags = const {},
+    Set<String> removeTags = const {},
+  }) {
+    if (status != null && (status < 0 || status >= statuses.length)) {
+      throw ArgumentError('Invalid status');
     }
     db.execute('BEGIN IMMEDIATE');
     try {
-      final row = db.select(
-        'SELECT updated,data FROM entries WHERE id=? AND deleted=0',
-        [original.id],
-      ).firstOrNull;
-      final current = row != null && row['updated'] == original.updated;
-      if (current && value != original.tracking) {
-        final previous = jsonDecode(row['data']) as Map<String, dynamic>;
-        final now = DateTime.now().toUtc().microsecondsSinceEpoch;
-        final changed = now > original.updated ? now : original.updated + 1;
+      final now = DateTime.now().toUtc().microsecondsSinceEpoch;
+      final removals = removeTags.map((tag) => tag.toLowerCase()).toSet();
+      for (final id in ids) {
+        final item = find(id);
+        if (item == null) continue;
+        var tags = item.tags;
+        if (addTags.isNotEmpty || removals.isNotEmpty) {
+          final known = <String, String>{
+            for (final tag in item.tags.split(',').map((tag) => tag.trim()))
+              if (tag.isNotEmpty && !removals.contains(tag.toLowerCase()))
+                tag.toLowerCase(): tag,
+          };
+          for (final tag in addTags) {
+            known.putIfAbsent(tag.toLowerCase(), () => tag);
+          }
+          tags = known.values.join(', ');
+        }
+        final newStatus = status ?? item.status;
+        final newFavorite = favorite ?? item.favorite;
+        if (newStatus == item.status &&
+            newFavorite == item.favorite &&
+            tags == item.tags) {
+          continue;
+        }
+        final changed = now > item.updated ? now : item.updated + 1;
         db.execute('UPDATE entries SET data=?,updated=? WHERE id=?', [
           jsonEncode({
-            ...previous,
-            'status': value.status,
-            'season': value.season,
-            'progress': value.progress,
-            'total': value.total,
+            ...item.fields,
+            'status': newStatus,
+            'favorite': newFavorite,
+            'tags': tags,
           }),
           changed,
-          original.id,
+          id,
         ]);
-        _recordTracking(
-          original.id,
-          changed,
-          original.category,
-          previous,
-          value,
-        );
+        if (newStatus != item.status) {
+          _recordTracking(id, changed, item.category, item.fields, (
+            status: newStatus,
+            season: item.season,
+            progress: item.progress,
+            total: item.total,
+          ));
+        }
       }
       db.execute('COMMIT');
-      return current;
     } catch (_) {
       db.execute('ROLLBACK');
       rethrow;

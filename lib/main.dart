@@ -18,12 +18,18 @@ import 'appearance.dart';
 import 'rankings_page.dart';
 import 'rankings_store.dart';
 import 'preferences.dart';
-import 'progress.dart';
 import 'catalog.dart';
 import 'batch.dart';
 import 'library.dart';
 import 'library_card.dart';
 import 'library_data_actions.dart';
+import 'library_filters.dart';
+import 'library_management.dart';
+import 'library_tools.dart';
+
+export 'library_filters.dart' show Filters;
+
+enum _LibraryTool { filters, smart, duplicates, trash }
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -231,46 +237,6 @@ class _ScorateState extends State<Scorate> {
   );
 }
 
-class Filters {
-  static const continuing = -2;
-  bool favorite = false;
-  int status = -1, sort = 0;
-  final tags = <String>{};
-  bool get active => favorite || status != -1 || tags.isNotEmpty;
-  void clear() {
-    favorite = false;
-    status = -1;
-    tags.clear();
-  }
-
-  List<Entry> apply(List<Entry> items, int category, String query) {
-    final q = query.toLowerCase().trim();
-    final matches = items
-        .where(
-          (e) =>
-              (category < 0 || category == e.category) &&
-              (!favorite || e.favorite) &&
-              (status == -1 ||
-                  (status == continuing ? e.inProgress : e.status == status)) &&
-              (tags.isEmpty || e.tagSet.containsAll(tags)) &&
-              '${e.title} ${e.genres} ${e.credits} ${e.tags} ${e.year} ${e.notes}'
-                  .toLowerCase()
-                  .contains(q),
-        )
-        .toList();
-    matches.sort(
-      (a, b) => switch (sort) {
-        1 => (b.score ?? -1).compareTo(a.score ?? -1),
-        2 => (a.score ?? 11).compareTo(b.score ?? 11),
-        3 => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        4 => b.year.compareTo(a.year),
-        _ => b.updated.compareTo(a.updated),
-      },
-    );
-    return matches;
-  }
-}
-
 class Home extends StatefulWidget {
   final Library library;
   final Directory folder;
@@ -376,7 +342,6 @@ class _HomeState extends State<Home> {
     setState(() {
       items = db.all();
       selectedIds.retainAll(items.map((e) => e.id).toSet());
-      filters.tags.retainAll(items.expand((e) => e.tagSet).toSet());
     });
   }
 
@@ -434,13 +399,8 @@ class _HomeState extends State<Home> {
   Future<void> showEntry(Entry item) => Navigator.push<void>(
     context,
     MaterialPageRoute(
-      builder: (_) => EntryDetails(
-        id: item.id,
-        library: db,
-        prefs: prefs,
-        onEdit: edit,
-        onTrackingChanged: reload,
-      ),
+      builder: (_) =>
+          EntryDetails(id: item.id, library: db, prefs: prefs, onEdit: edit),
     ),
   );
 
@@ -534,7 +494,10 @@ class _HomeState extends State<Home> {
         .where((entry) => selectedIds.contains(entry.id))
         .map((entry) => entry.id)
         .toList();
-    final groups = collections.all();
+    final groups = collections
+        .all()
+        .where((group) => group.rule == null)
+        .toList();
     final t = context.tr;
     final choice = groups.isEmpty
         ? 0
@@ -573,6 +536,117 @@ class _HomeState extends State<Home> {
     }
   }
 
+  Future<void> changeSelected() async {
+    final ids = selectedIds.toSet();
+    final change = await editSelected(context, ids.length);
+    if (!mounted || change == null) return;
+    try {
+      db.updateSelected(
+        ids,
+        status: change.status,
+        favorite: change.favorite,
+        addTags: change.add,
+        removeTags: change.remove,
+      );
+      reload();
+    } catch (_) {
+      notify(
+        context.tr('Не удалось изменить записи', 'Could not edit entries'),
+      );
+    }
+  }
+
+  Future<void> useLibraryTool(_LibraryTool tool) async {
+    final t = context.tr;
+    final current = filters.snapshot(category, search.text);
+    switch (tool) {
+      case _LibraryTool.filters:
+        final chosen = await manageSavedFilters(context, prefs, current);
+        if (!mounted || chosen == null) return;
+        resetScroll();
+        setState(() {
+          category = chosen.category;
+          search.text = chosen.query;
+          filters.load(chosen);
+        });
+      case _LibraryTool.smart:
+        final groups = collections.all().where((group) => group.rule != null);
+        final choice = await showDialog<int>(
+          context: context,
+          builder: (context) => SimpleDialog(
+            title: Text(
+              t('Сохранить текущие условия', 'Save the current conditions'),
+            ),
+            children: [
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, 0),
+                child: Text(
+                  t(
+                    'Создать автоматическую подборку',
+                    'Create smart collection',
+                  ),
+                ),
+              ),
+              for (final group in groups)
+                SimpleDialogOption(
+                  onPressed: () => Navigator.pop(context, group.id),
+                  child: Text(
+                    t(
+                      'Заменить условия: ${group.name}',
+                      'Replace conditions: ${group.name}',
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+        if (!mounted || choice == null) return;
+        try {
+          if (choice == 0) {
+            final name = await askLibraryName(
+              context,
+              t('Автоматическая подборка', 'Smart collection'),
+            );
+            if (!mounted || name == null) return;
+            collections.saveRule(name, current);
+          } else {
+            collections.updateRule(choice, current);
+          }
+          navigate(collectionsPage);
+        } catch (_) {
+          notify(
+            t('Не удалось сохранить подборку', 'Could not save collection'),
+          );
+        }
+      case _LibraryTool.duplicates:
+        final pair = await chooseDuplicates(context, duplicateGroups(items));
+        if (!mounted || pair == null) return;
+        try {
+          await snapshots.run(manual: true);
+          if (!mounted) return;
+          final (kept, removed) = pair;
+          final merged = mergeEntries(db, rankings, kept, removed);
+          reload();
+          notify(
+            merged
+                ? t('Записи объединены', 'Entries merged')
+                : t(
+                    'Записи изменились. Повторите поиск.',
+                    'Entries changed. Search again.',
+                  ),
+          );
+        } catch (_) {
+          if (mounted) {
+            notify(
+              t('Не удалось объединить записи', 'Could not merge entries'),
+            );
+          }
+        }
+      case _LibraryTool.trash:
+        await showTrash(context, db, reload);
+    }
+  }
+
   String statusLabel(int status) => switch (status) {
     -1 => context.tr('Все статусы', 'All statuses'),
     Filters.continuing => context.tr(
@@ -584,7 +658,8 @@ class _HomeState extends State<Home> {
 
   void filterDialog() {
     final t = context.tr;
-    final tags = items.expand((e) => e.tagSet).toSet().toList()..sort();
+    final tags = {...items.expand((e) => e.tagSet), ...filters.tags}.toList()
+      ..sort();
     final selected = filters.tags.toSet();
     var status = filters.status, favorite = filters.favorite;
     showDialog<void>(
@@ -926,11 +1001,6 @@ class _HomeState extends State<Home> {
         : null,
     onOpen: () => showEntry(item),
     onEdit: () => edit(item),
-    onProgress: editingLibrary
-        ? null
-        : () async {
-            if (await editProgress(context, db, item) && mounted) reload();
-          },
     onToggleFavorite: () {
       db.toggleFavorite(item.id);
       reload();
@@ -1029,6 +1099,30 @@ class _HomeState extends State<Home> {
               label: Text(
                 '${t("Фильтры", "Filters")}${filters.active ? " (${active.length})" : ""}',
               ),
+            ),
+            PopupMenuButton<_LibraryTool>(
+              tooltip: t('Инструменты библиотеки', 'Library tools'),
+              onSelected: useLibraryTool,
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: _LibraryTool.filters,
+                  child: Text(t('Сохранённые фильтры', 'Saved filters')),
+                ),
+                PopupMenuItem(
+                  value: _LibraryTool.smart,
+                  child: Text(
+                    t('Автоматические подборки', 'Smart collections'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: _LibraryTool.duplicates,
+                  child: Text(t('Найти дубликаты', 'Find duplicates')),
+                ),
+                PopupMenuItem(
+                  value: _LibraryTool.trash,
+                  child: Text(t('Корзина', 'Trash')),
+                ),
+              ],
             ),
             PopupMenuButton<int>(
               tooltip: t('Сортировка', 'Sort'),
@@ -1283,6 +1377,11 @@ class _HomeState extends State<Home> {
           onPressed: selectedIds.isEmpty ? null : collectSelected,
           icon: const Icon(Icons.playlist_add, size: 17),
           label: Text(t('В подборку', 'Add to collection')),
+        ),
+        TextButton.icon(
+          onPressed: selectedIds.isEmpty ? null : changeSelected,
+          icon: const Icon(Icons.edit_note, size: 17),
+          label: Text(t('Изменить выбранные', 'Edit selected')),
         ),
         TextButton.icon(
           onPressed: selectedIds.isEmpty

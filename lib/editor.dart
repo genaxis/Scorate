@@ -39,10 +39,14 @@ class _EditorState extends State<Editor> {
       year = item.year,
       notes = item.notes,
       tags = item.tags,
-      score = item.score?.toStringAsFixed(1) ?? '',
-      progress = '${item.progress}',
-      total = item.total == 0 ? '' : '${item.total}',
-      season = item.season == 0 ? '' : '${item.season}';
+      score = item.score?.toStringAsFixed(1) ?? '';
+  late Tracking tracking = item.tracking;
+  Tracking get currentTracking => (
+    status: status,
+    season: tracksSeasons(category) ? tracking.season : 0,
+    progress: tracking.progress,
+    total: tracking.total,
+  );
   late final criteria = item.criteria.entries
       .map((e) => [e.key, e.value.first.toString(), e.value.last.toString()])
       .toList();
@@ -342,8 +346,6 @@ class _EditorState extends State<Editor> {
 
   void submit() {
     void fail(String s) => setState(() => error = s);
-    final p = int.tryParse(progress.trim().isEmpty ? '0' : progress.trim()),
-        t = int.tryParse(total.trim().isEmpty ? '0' : total.trim());
     final rating = number(score);
     bool valid(double? n) => n != null && n >= 0 && n <= 10;
     if (title.trim().isEmpty) {
@@ -362,18 +364,8 @@ class _EditorState extends State<Editor> {
         ),
       );
     }
-    final s = tracksSeasons(category) && season.trim().isNotEmpty
-        ? int.tryParse(season.trim())
-        : 0;
-    if (p == null ||
-        t == null ||
-        s == null ||
-        !validTracking(category, (
-          status: status,
-          season: s,
-          progress: p,
-          total: t,
-        ))) {
+    final value = currentTracking;
+    if (!validTracking(category, value)) {
       return fail(
         context.tr(
           'Проверьте сезон, прогресс и общее количество',
@@ -401,7 +393,7 @@ class _EditorState extends State<Editor> {
       values[name] = [value!, weight];
     }
     try {
-      widget.library.save(
+      final saved = widget.library.save(
         Entry(
           id: item.id,
           title: title.trim(),
@@ -415,15 +407,24 @@ class _EditorState extends State<Editor> {
           notes: notes.trim(),
           tags: tags.trim(),
           score: rating == null ? null : (rating * 10).round() / 10,
-          progress: p,
-          total: t,
-          season: s,
+          progress: value.progress,
+          total: value.total,
+          season: value.season,
           favorite: favorite,
           criteria: values,
         ),
         image: changed ? image : null,
         clear: changed && image == null,
+        expectedVersion: item.updated == 0 ? null : item.updated,
       );
+      if (!saved) {
+        return fail(
+          context.tr(
+            'Запись была изменена или удалена. Закройте редактор и откройте её заново.',
+            'The entry changed or was deleted. Close the editor and reopen it.',
+          ),
+        );
+      }
       Navigator.pop(context, true);
     } catch (_) {
       fail(
@@ -477,7 +478,6 @@ class _EditorState extends State<Editor> {
   );
   @override
   Widget build(BuildContext context) {
-    final unit = progressUnit(context, category);
     return AlertDialog(
       insetPadding: const EdgeInsets.all(14),
       title: Row(
@@ -629,6 +629,31 @@ class _EditorState extends State<Editor> {
                   status,
                   (v) => status = v,
                 ),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Tooltip(
+                    message: context.tr('Обновить прогресс', 'Update progress'),
+                    child: TextButton.icon(
+                      onPressed: () async {
+                        final value = await editProgress(
+                          context,
+                          category,
+                          currentTracking,
+                        );
+                        if (mounted && value != null) {
+                          setState(() {
+                            tracking = value;
+                            status = value.status;
+                          });
+                        }
+                      },
+                      icon: const Icon(Icons.timelapse_outlined),
+                      label: Text(
+                        progressLabel(context, category, currentTracking),
+                      ),
+                    ),
+                  ),
+                ),
                 Row(
                   spacing: 10,
                   children: [
@@ -644,25 +669,6 @@ class _EditorState extends State<Editor> {
                         context.tr('Оценка / 10', 'Rating / 10'),
                         score,
                         (v) => score = v,
-                      ),
-                    ),
-                  ],
-                ),
-                if (tracksSeasons(category))
-                  field(
-                    context.tr('Сезон (необязательно)', 'Season (optional)'),
-                    season,
-                    (v) => season = v,
-                  ),
-                Row(
-                  spacing: 10,
-                  children: [
-                    Expanded(child: field(unit, progress, (v) => progress = v)),
-                    Expanded(
-                      child: field(
-                        context.tr('Всего', 'Total'),
-                        total,
-                        (v) => total = v,
                       ),
                     ),
                   ],
