@@ -33,6 +33,30 @@ void main() {
   });
 
   test(
+    'Integrity check is read-only and distinguishes invalid records and missing links',
+    () async {
+      final item = Entry(title: 'Проверяемая запись', score: 9);
+      library.save(item);
+      final raw = File(transfer.databasePath);
+      final original = raw.readAsBytesSync();
+      expect(await transfer.checkIntegrity(), LibraryCheck.healthy);
+      expect(raw.readAsBytesSync(), original);
+
+      library.db.execute('INSERT INTO history VALUES(?,?,?)', [
+        'missing',
+        1,
+        8,
+      ]);
+      expect(await transfer.checkIntegrity(), LibraryCheck.links);
+      library.db.execute('UPDATE entries SET data=? WHERE id=?', [
+        'bad json',
+        item.id,
+      ]);
+      expect(await transfer.checkIntegrity(), LibraryCheck.records);
+    },
+  );
+
+  test(
     'Full backup restores covers, history, settings and rankings with a recovery copy',
     () async {
       final first = Entry(

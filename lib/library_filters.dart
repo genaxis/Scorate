@@ -82,8 +82,26 @@ class FilterPreset {
     );
   }
 
-  List<Entry> apply(List<Entry> items) {
+  bool sameAs(FilterPreset other) =>
+      category == other.category &&
+      query == other.query &&
+      favorite == other.favorite &&
+      status == other.status &&
+      sort == other.sort &&
+      tags.length == other.tags.length &&
+      tags.containsAll(other.tags);
+
+  List<Entry> apply(List<Entry> items, {bool alreadyRecent = false}) {
     final q = query.toLowerCase().trim();
+    if (alreadyRecent &&
+        sort == 0 &&
+        category < 0 &&
+        !favorite &&
+        status == -1 &&
+        tags.isEmpty &&
+        q.isEmpty) {
+      return items;
+    }
     final matches = items
         .where(
           (e) =>
@@ -94,21 +112,20 @@ class FilterPreset {
                       ? e.inProgress
                       : e.status == status)) &&
               (tags.isEmpty || e.tagSet.containsAll(tags)) &&
-              (q.isEmpty ||
-                  '${e.title} ${e.genres} ${e.credits} ${e.tags} ${e.year} ${e.notes}'
-                      .toLowerCase()
-                      .contains(q)),
+              (q.isEmpty || e.matchesSearch(q)),
         )
         .toList();
-    matches.sort(
-      (a, b) => switch (sort) {
-        1 => (b.score ?? -1).compareTo(a.score ?? -1),
-        2 => (a.score ?? 11).compareTo(b.score ?? 11),
-        3 => a.title.toLowerCase().compareTo(b.title.toLowerCase()),
-        4 => b.year.compareTo(a.year),
-        _ => b.updated.compareTo(a.updated),
-      },
-    );
+    if (!alreadyRecent || sort != 0) {
+      matches.sort(
+        (a, b) => switch (sort) {
+          1 => (b.score ?? -1).compareTo(a.score ?? -1),
+          2 => (a.score ?? 11).compareTo(b.score ?? 11),
+          3 => a.sortableTitle.compareTo(b.sortableTitle),
+          4 => b.year.compareTo(a.year),
+          _ => b.updated.compareTo(a.updated),
+        },
+      );
+    }
     return matches;
   }
 }

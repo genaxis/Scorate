@@ -27,16 +27,10 @@ class TierLists extends StatefulWidget {
 class _TierListsState extends State<TierLists> {
   int? active;
   final canvas = GlobalKey();
-  final covers = <String, Uint8List?>{};
+  final exportCovers = <String, Uint8List>{};
   bool exporting = false;
 
   RankingsStore get store => widget.store;
-
-  @override
-  void didUpdateWidget(TierLists oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.items != widget.items) covers.clear();
-  }
 
   void report(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
@@ -227,7 +221,6 @@ class _TierListsState extends State<TierLists> {
     if (!mounted || confirmed != true) return;
     try {
       store.deleteBoard(board.id);
-      covers.clear();
       setState(() => active = null);
     } catch (_) {
       report(
@@ -249,8 +242,9 @@ class _TierListsState extends State<TierLists> {
           in board.ranks
               .expand((rank) => rank.entries)
               .where(available.contains)) {
-        final bytes = covers.putIfAbsent(entry, () => widget.cover(entry));
+        final bytes = widget.cover(entry);
         if (bytes != null) {
+          exportCovers[entry] = bytes;
           await precacheImage(
             ResizeImage.resizeIfNeeded(160, null, MemoryImage(bytes)),
             context,
@@ -258,6 +252,7 @@ class _TierListsState extends State<TierLists> {
           if (!mounted) return;
         }
       }
+      setState(() {});
       final visible = canvas.currentContext;
       if (visible == null || !visible.mounted) return;
       await Scrollable.ensureVisible(visible);
@@ -284,13 +279,14 @@ class _TierListsState extends State<TierLists> {
     } catch (_) {
       if (mounted) report(t('Не удалось сохранить PNG', 'Could not save PNG'));
     } finally {
+      exportCovers.clear();
       if (mounted) setState(() => exporting = false);
     }
   }
 
   Widget tile(Entry item) {
     const placeholder = Icon(Icons.bookmark_border, size: 23);
-    final image = covers.putIfAbsent(item.id, () => widget.cover(item.id));
+    final image = exportCovers[item.id] ?? widget.cover(item.id);
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       width: 74,
@@ -478,7 +474,6 @@ class _TierListsState extends State<TierLists> {
                   ? null
                   : () => setState(() {
                       active = null;
-                      covers.clear();
                     }),
               icon: const Icon(Icons.arrow_back),
             ),

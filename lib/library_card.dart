@@ -10,6 +10,7 @@ class LibraryCard extends StatefulWidget {
     super.key,
     required this.item,
     required this.image,
+    required this.coverPixels,
     required this.prefs,
     required this.row,
     required this.onOpen,
@@ -23,6 +24,7 @@ class LibraryCard extends StatefulWidget {
   static const captionHeight = 104.0;
   final Entry item;
   final Uint8List? image;
+  final int coverPixels;
   final Preferences prefs;
   final bool row;
   final bool selected;
@@ -267,7 +269,7 @@ class _LibraryCardState extends State<LibraryCard> {
           : Image.memory(
               image,
               fit: prefs.coverFit,
-              cacheWidth: widget.row ? 180 : 700,
+              cacheWidth: widget.coverPixels,
               errorBuilder: (_, _, _) => placeholder,
             ),
     );

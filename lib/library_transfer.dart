@@ -6,10 +6,13 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'collection_store.dart';
 import 'library.dart';
+import 'library_filters.dart';
 import 'preferences.dart';
 import 'rankings_store.dart';
 
 enum LibraryExport { sqlite, json, csv }
+
+enum LibraryCheck { healthy, sqlite, schema, records, links }
 
 class LiveLibraryFile implements Exception {
   const LiveLibraryFile();
@@ -50,6 +53,11 @@ class LibraryTransfer {
     final backups = '${folder.path}/Backups';
     final staged = copy.path;
     return Isolate.run(() => _restore(source, staged, backups));
+  }
+
+  Future<LibraryCheck> checkIntegrity() {
+    final path = databasePath;
+    return Isolate.run(() => _checkIntegrity(path));
   }
 }
 
@@ -125,13 +133,14 @@ void _attach(Database db, String path) {
   db.execute('ATTACH DATABASE ? AS backup_data', [uri.toString()]);
 }
 
-Map<String, List<String>> _sourceTables(
+Map<String, List<String>> _inspectTables(
   Database db, {
   required bool allowLegacy,
+  String schema = 'backup_data',
 }) {
   final known = <String, List<String>>{};
   for (final row in db.select(
-    'SELECT name,type,sql FROM backup_data.sqlite_master',
+    'SELECT name,type,sql FROM $schema.sqlite_master',
   )) {
     final name = row['name'] as String;
     final type = row['type'] as String;
@@ -144,7 +153,7 @@ Map<String, List<String>> _sourceTables(
       throw const FormatException('Unsupported backup schema.');
     }
     final present = db
-        .select('PRAGMA backup_data.table_info($name)')
+        .select('PRAGMA $schema.table_info($name)')
         .map((column) => column['name'] as String)
         .toSet();
     final expected = [
@@ -162,12 +171,21 @@ Map<String, List<String>> _sourceTables(
   }
   if (!known.containsKey('entries') ||
       !known.containsKey('history') ||
-      (!allowLegacy && known.length != _tables.length) ||
-      db.select('PRAGMA backup_data.quick_check').single.values.single !=
-          'ok') {
+      (!allowLegacy && known.length != _tables.length)) {
     throw const FormatException('This file is not a valid Scorate backup.');
   }
   return known;
+}
+
+Map<String, List<String>> _sourceTables(
+  Database db, {
+  required bool allowLegacy,
+}) {
+  final rows = db.select('PRAGMA backup_data.quick_check');
+  if (rows.length != 1 || rows.single.values.single != 'ok') {
+    throw const FormatException('This file is not a valid Scorate backup.');
+  }
+  return _inspectTables(db, allowLegacy: allowLegacy);
 }
 
 void _copyRows(Database db, Map<String, List<String>> tables) {
@@ -183,7 +201,8 @@ void _copyRows(Database db, Map<String, List<String>> tables) {
   }
 }
 
-void _validateContent(Database db) {
+void _validateContent(Database db, [Iterable<String> tables = const []]) {
+  bool has(String table) => tables.isEmpty || tables.contains(table);
   // Covers are intentionally excluded: large media files must not be loaded
   // into memory when checking a backup.
   final statement = db.prepare('SELECT id,updated,created,data FROM entries');
@@ -215,15 +234,17 @@ void _validateContent(Database db) {
       WHERE typeof(changed)!='integer' OR (score IS NOT NULL AND
       (typeof(score) NOT IN ('real','integer') OR score<0 OR score>10)) LIMIT 1''',
       ).isNotEmpty ||
-      db.select(
-        '''SELECT 1 FROM entry_activity
+      (has('entry_activity') &&
+          db.select(
+            '''SELECT 1 FROM entry_activity
       WHERE typeof(changed)!='integer' OR kind NOT IN ('progress','completed') LIMIT 1''',
-      ).isNotEmpty) {
+          ).isNotEmpty)) {
     throw const FormatException('Invalid history in backup.');
   }
-  if (db
-      .select(
-        '''SELECT 1 FROM entry_diary
+  if (has('entry_diary') &&
+      db
+          .select(
+            '''SELECT 1 FROM entry_diary
        WHERE typeof(changed) != 'integer' OR abs(CAST(changed AS REAL)) > 8640000000000000000
          OR typeof(category) != 'integer' OR category NOT BETWEEN 0 AND ?
          OR typeof(previous_status) != 'integer' OR previous_status NOT BETWEEN 0 AND ?
@@ -233,27 +254,116 @@ void _validateContent(Database db) {
          OR typeof(progress) != 'integer' OR progress < 0
          OR typeof(total) != 'integer' OR total < 0 OR (total > 0 AND progress > total)
        LIMIT 1''',
-        [categories.length - 1, statuses.length - 1, statuses.length - 1],
-      )
-      .isNotEmpty) {
+            [categories.length - 1, statuses.length - 1, statuses.length - 1],
+          )
+          .isNotEmpty) {
     throw const FormatException('Invalid diary in backup.');
   }
-  final preferences = {
-    for (final row in db.select('SELECT name,value FROM preferences'))
-      row['name'] as String: row['value'] as String,
-  };
-  if (!const [
-        'dark',
-        'light',
-        'system',
-      ].contains(preferences['mode'] ?? 'dark') ||
-      !const ['ru', 'en'].contains(preferences['lang'] ?? 'ru')) {
-    throw const FormatException('Invalid settings in backup.');
+  if (has('preferences')) {
+    final preferences = {
+      for (final row in db.select('SELECT name,value FROM preferences'))
+        row['name'] as String: row['value'] as String,
+    };
+    if (!const [
+          'dark',
+          'light',
+          'system',
+        ].contains(preferences['mode'] ?? 'dark') ||
+        !const ['ru', 'en'].contains(preferences['lang'] ?? 'ru')) {
+      throw const FormatException('Invalid settings in backup.');
+    }
   }
-  for (final row in db.select('SELECT id,name,data FROM tier_boards')) {
-    TierBoard.read(row);
+  if (has('tier_boards')) {
+    for (final row in db.select('SELECT id,name,data FROM tier_boards')) {
+      TierBoard.read(row);
+    }
   }
-  CollectionStore(db).all();
+  if (has('collection_rules')) {
+    for (final row in db.select('SELECT data FROM collection_rules')) {
+      FilterPreset.read(jsonDecode(row['data']) as Map<String, dynamic>);
+    }
+  }
+}
+
+bool _invalidLinks(Database db, Iterable<String> tables) {
+  for (final (table, field, target) in [
+    ('history', 'id', 'entries'),
+    ('entry_activity', 'entry_id', 'entries'),
+    ('entry_diary', 'entry_id', 'entries'),
+    ('entry_backdrops', 'entry_id', 'entries'),
+    ('collection_entries', 'entry_id', 'entries'),
+    ('collection_entries', 'group_id', 'collection_groups'),
+    ('collection_rules', 'group_id', 'collection_groups'),
+    ('duel_votes', 'winner', 'entries'),
+    ('duel_votes', 'loser', 'entries'),
+  ]) {
+    if (!tables.contains(table)) continue;
+    final found = tables.contains(target)
+        ? db.select(
+            'SELECT 1 FROM $table s WHERE NOT EXISTS '
+            '(SELECT 1 FROM $target t WHERE t.id=s.$field) LIMIT 1',
+          )
+        : db.select('SELECT 1 FROM $table LIMIT 1');
+    if (found.isNotEmpty) return true;
+  }
+  if (tables.contains('duel_votes') &&
+      db
+          .select('SELECT 1 FROM duel_votes WHERE winner=loser LIMIT 1')
+          .isNotEmpty) {
+    return true;
+  }
+  if (tables.contains('tier_boards')) {
+    final ids = db
+        .select('SELECT id FROM entries')
+        .map((row) => row['id'])
+        .toSet();
+    for (final row in db.select('SELECT id,name,data FROM tier_boards')) {
+      final linked = TierBoard.read(row).entries.toList();
+      if (linked.toSet().length != linked.length || !ids.containsAll(linked)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+LibraryCheck _checkIntegrity(String path) {
+  final db = _open(path, OpenMode.readOnly);
+  try {
+    // Keep diagnostics on one read-only SQLite snapshot, even while the app
+    // has another connection open. No schema initialization or repair here.
+    db.execute('BEGIN');
+    try {
+      final results = db.select('PRAGMA integrity_check(20)');
+      if (results.length != 1 || results.single.values.single != 'ok') {
+        return LibraryCheck.sqlite;
+      }
+    } on SqliteException catch (error) {
+      if (error.resultCode == 11 || error.resultCode == 26) {
+        return LibraryCheck.sqlite;
+      }
+      rethrow;
+    }
+    Map<String, List<String>> tables;
+    try {
+      tables = _inspectTables(db, allowLegacy: true, schema: 'main');
+      if (!tables['entries']!.contains('created')) return LibraryCheck.schema;
+    } on FormatException {
+      return LibraryCheck.schema;
+    }
+    try {
+      _validateContent(db, tables.keys);
+    } on FormatException {
+      return LibraryCheck.records;
+    } on TypeError {
+      return LibraryCheck.records;
+    }
+    return _invalidLinks(db, tables.keys)
+        ? LibraryCheck.links
+        : LibraryCheck.healthy;
+  } finally {
+    db.dispose();
+  }
 }
 
 PreparedLibraryCopy _prepareCopy(String live, String source, String folder) {

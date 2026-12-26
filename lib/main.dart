@@ -13,6 +13,7 @@ import 'entry_details.dart';
 import 'dashboard.dart';
 import 'collection_store.dart';
 import 'collections_page.dart';
+import 'cover_cache.dart';
 import 'statistics.dart';
 import 'appearance.dart';
 import 'rankings_page.dart';
@@ -34,6 +35,9 @@ enum _LibraryTool { filters, smart, duplicates, trash, recommend }
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  PaintingBinding.instance.imageCache
+    ..maximumSize = 128
+    ..maximumSizeBytes = 48 * 1024 * 1024;
   configureStorage();
   try {
     final folder = Directory('${Platform.environment['LOCALAPPDATA']}\\Scorate')
@@ -310,6 +314,10 @@ class _HomeState extends State<Home> {
   late final rankings = RankingsStore(db.db);
   late final snapshots = Snapshots(widget.folder);
   late List<Entry> items = db.all();
+  late int dataVersion;
+  late final covers = CoverCache(db.cover);
+  Map<String, int>? recentRatings;
+  ({List<Entry> source, FilterPreset filter, List<Entry> entries})? libraryView;
   final filters = Filters();
   final selectedIds = <String>{};
   bool editingLibrary = false;
@@ -324,6 +332,7 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
+    dataVersion = db.dataVersion;
     if (File('${widget.folder.path}/library.sqlite').existsSync()) {
       timer = Timer.periodic(
         const Duration(seconds: 30),
@@ -355,6 +364,7 @@ class _HomeState extends State<Home> {
     searchFocus.dispose();
     search.dispose();
     scroll.dispose();
+    covers.clear();
     super.dispose();
   }
 
@@ -411,10 +421,55 @@ class _HomeState extends State<Home> {
   }
 
   void reload() {
+    final currentVersion = db.dataVersion;
+    if (currentVersion != dataVersion) covers.clear();
+    dataVersion = currentVersion;
     setState(() {
       items = db.all();
-      selectedIds.retainAll(items.map((e) => e.id).toSet());
+      libraryView = null;
+      recentRatings = null;
+      if (selectedIds.isNotEmpty) {
+        selectedIds.retainAll(items.map((e) => e.id).toSet());
+      }
     });
+  }
+
+  void reloadEntry(String id, {bool ratingChanged = false}) {
+    if (db.dataVersion != dataVersion) {
+      reload();
+      return;
+    }
+    final fresh = db.find(id);
+    setState(() {
+      final next = items.where((entry) => entry.id != id).toList();
+      if (fresh == null) {
+        selectedIds.remove(id);
+      } else {
+        final index = next.indexWhere(
+          (entry) =>
+              entry.updated < fresh.updated ||
+              (entry.updated == fresh.updated &&
+                  entry.id.compareTo(fresh.id) > 0),
+        );
+        next.insert(index == -1 ? next.length : index, fresh);
+      }
+      items = next;
+      libraryView = null;
+      if (ratingChanged || fresh == null) recentRatings = null;
+    });
+  }
+
+  List<Entry> visibleEntries() {
+    final current = filters.snapshot(category, search.text);
+    final previous = libraryView;
+    if (previous != null &&
+        identical(previous.source, items) &&
+        previous.filter.sameAs(current)) {
+      return previous.entries;
+    }
+    final entries = current.apply(items, alreadyRecent: true);
+    libraryView = (source: items, filter: current, entries: entries);
+    return entries;
   }
 
   void openContinuing() {
@@ -457,7 +512,12 @@ class _HomeState extends State<Home> {
       ),
     );
     if (result == true && mounted) {
-      reload();
+      if (entry == null) {
+        reload();
+      } else {
+        covers.invalidate(entry.id);
+        reloadEntry(entry.id, ratingChanged: true);
+      }
       if (entry == null && !fromDashboard) {
         filters.clear();
         navigate(0, category);
@@ -493,7 +553,7 @@ class _HomeState extends State<Home> {
     final t = context.tr;
     try {
       final saved = db.setScore(item.id, item.score, score);
-      reload();
+      reloadEntry(item.id, ratingChanged: true);
       if (!saved) {
         notify(
           t(
@@ -589,7 +649,10 @@ class _HomeState extends State<Home> {
       builder: (_) =>
           BatchDialog(db, snapshots, initialIds: selectedIds.toSet()),
     );
-    if (mounted) reload();
+    if (mounted) {
+      covers.clear();
+      reload();
+    }
   }
 
   Future<void> collectSelected() async {
@@ -729,6 +792,7 @@ class _HomeState extends State<Home> {
           if (!mounted) return;
           final (kept, removed) = pair;
           final merged = mergeEntries(db, rankings, kept, removed);
+          covers.invalidate(kept.id);
           reload();
           notify(
             merged
@@ -1079,30 +1143,34 @@ class _HomeState extends State<Home> {
     );
   }
 
-  Widget card(Entry item, bool row) => LibraryCard(
-    key: ValueKey(item.id),
-    item: item,
-    image: db.cover(item.id),
-    prefs: prefs,
-    row: row,
-    selected: editingLibrary && selectedIds.contains(item.id),
-    onSelected: editingLibrary
-        ? (selected) => setState(() {
-            if (selected) {
-              selectedIds.add(item.id);
-            } else {
-              selectedIds.remove(item.id);
-            }
-          })
-        : null,
-    onOpen: () => showEntry(item),
-    onRate: editingLibrary ? (score) => rate(item, score) : null,
-    onEdit: () => edit(item),
-    onToggleFavorite: () {
-      db.toggleFavorite(item.id);
-      reload();
-    },
-  );
+  Widget card(Entry item, {required bool row, required double width}) =>
+      LibraryCard(
+        key: ValueKey(item.id),
+        item: item,
+        image: covers.read(item.id),
+        coverPixels: (width * MediaQuery.devicePixelRatioOf(context))
+            .round()
+            .clamp(48, 640),
+        prefs: prefs,
+        row: row,
+        selected: editingLibrary && selectedIds.contains(item.id),
+        onSelected: editingLibrary
+            ? (selected) => setState(() {
+                if (selected) {
+                  selectedIds.add(item.id);
+                } else {
+                  selectedIds.remove(item.id);
+                }
+              })
+            : null,
+        onOpen: () => showEntry(item),
+        onRate: editingLibrary ? (score) => rate(item, score) : null,
+        onEdit: () => edit(item),
+        onToggleFavorite: () {
+          db.toggleFavorite(item.id);
+          reloadEntry(item.id);
+        },
+      );
 
   void zoomCards(PointerSignalEvent event) {
     if (event is! PointerScrollEvent ||
@@ -1122,7 +1190,7 @@ class _HomeState extends State<Home> {
 
   Widget library(bool narrow, bool rowOnly) {
     final t = context.tr;
-    final shown = filters.apply(items, category, search.text);
+    final shown = visibleEntries();
     final row = prefs.list || rowOnly;
     final choices = [
       t('Недавно изменённые', 'Recently updated'),
@@ -1355,7 +1423,8 @@ class _HomeState extends State<Home> {
                   else if (row)
                     SliverList.separated(
                       itemCount: shown.length,
-                      itemBuilder: (_, i) => card(shown[i], true),
+                      itemBuilder: (_, i) =>
+                          card(shown[i], row: true, width: 48),
                       separatorBuilder: (_, i) =>
                           SizedBox(height: prefs.cardSpacing.toDouble()),
                     )
@@ -1384,7 +1453,8 @@ class _HomeState extends State<Home> {
                                 mainAxisSpacing: gap,
                               ),
                           itemCount: shown.length,
-                          itemBuilder: (_, i) => card(shown[i], false),
+                          itemBuilder: (_, i) =>
+                              card(shown[i], row: false, width: tileWidth),
                         );
                       },
                     ),
@@ -1528,6 +1598,7 @@ class _HomeState extends State<Home> {
                       failed,
                       dataActions: LibraryDataActions(widget.folder, () {
                         prefs.reload();
+                        covers.clear();
                         filters.clear();
                         selectedIds.clear();
                         reload();
@@ -1535,9 +1606,9 @@ class _HomeState extends State<Home> {
                     ),
                     dashboardPage => Dashboard(
                       items: items,
-                      ratingDates: db.ratingDates(),
+                      ratingDates: recentRatings ??= db.ratingDates(),
                       prefs: prefs,
-                      cover: db.cover,
+                      cover: covers.read,
                       onOpen: showEntry,
                       onDiscover: () => navigate(1),
                       onContinue: openContinuing,
@@ -1551,7 +1622,7 @@ class _HomeState extends State<Home> {
                     rankingsPage => RankingsPage(
                       rankings,
                       items,
-                      db.cover,
+                      covers.read,
                       prefs,
                       showEntry,
                     ),

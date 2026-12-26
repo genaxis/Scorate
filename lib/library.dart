@@ -89,11 +89,18 @@ class Entry {
       genres,
       credits,
       source;
-  Set<String> get tagSet => tags
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .where((s) => s.isNotEmpty)
-      .toSet();
+  late final tagSet = Set<String>.unmodifiable(
+    tags
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .where((s) => s.isNotEmpty),
+  );
+  late final sortableTitle = title.toLowerCase();
+  // Search is still a substring match; the searchable text is built only
+  // the first time this entry is searched.
+  late final _searchText = '$sortableTitle $genres $credits $tags $year $notes'
+      .toLowerCase();
+  bool matchesSearch(String query) => _searchText.contains(query);
   final int category,
       status,
       progress,
@@ -251,6 +258,9 @@ class Library {
         'CREATE INDEX IF NOT EXISTS entries_created_date ON entries(created) WHERE deleted=0',
       );
       db.execute(
+        'CREATE INDEX IF NOT EXISTS entries_recent ON entries(updated DESC,id) WHERE deleted=0',
+      );
+      db.execute(
         'CREATE INDEX IF NOT EXISTS history_rating_date ON history(changed) WHERE score IS NOT NULL',
       );
       db.execute('COMMIT');
@@ -261,10 +271,12 @@ class Library {
   }
   List<Entry> all() => db
       .select(
-        'SELECT id,updated,created,data FROM entries WHERE deleted=0 ORDER BY updated DESC',
+        'SELECT id,updated,created,data FROM entries WHERE deleted=0 ORDER BY updated DESC,id',
       )
       .map(Entry.read)
       .toList();
+  int get dataVersion =>
+      db.select('PRAGMA data_version').single.values.single as int;
   List<Entry> trash() => db
       .select(
         'SELECT id,updated,created,data FROM entries WHERE deleted=1 ORDER BY updated DESC',
@@ -278,8 +290,10 @@ class Library {
       )
       .map(Entry.read)
       .firstOrNull;
-  Uint8List? cover(String id) =>
-      db.select('SELECT cover FROM entries WHERE id=?', [id]).first['cover'];
+  Uint8List? cover(String id) => db.select(
+    'SELECT cover FROM entries WHERE id=?',
+    [id],
+  ).firstOrNull?['cover'];
   Uint8List? backdrop(String id) => db.select(
     'SELECT image FROM entry_backdrops WHERE entry_id=?',
     [id],

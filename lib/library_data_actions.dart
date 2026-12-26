@@ -252,6 +252,64 @@ class _LibraryDataActionsState extends State<LibraryDataActions> {
     }
   }
 
+  Future<void> checkIntegrity() async {
+    if (working) return;
+    final t = context.tr;
+    setState(() => working = true);
+    try {
+      final result = await whileBusy(
+        t('Проверка целостности базы', 'Checking database integrity'),
+        transfer.checkIntegrity,
+      );
+      if (!mounted) return;
+      final message = switch (result) {
+        LibraryCheck.healthy => t(
+          'Ошибок в структуре SQLite, записях и связях не обнаружено.',
+          'No errors found in the SQLite structure, records, or links.',
+        ),
+        LibraryCheck.sqlite => t(
+          'SQLite сообщает о повреждении файла базы.',
+          'SQLite reported database file corruption.',
+        ),
+        LibraryCheck.schema => t(
+          'Структура файла не соответствует базе Scorate.',
+          'The file does not have a supported Scorate schema.',
+        ),
+        LibraryCheck.records => t(
+          'В базе найдены некорректные данные.',
+          'The database contains invalid records.',
+        ),
+        LibraryCheck.links => t(
+          'В базе найдены связи с отсутствующими записями или дубли ссылок.',
+          'The database contains missing or duplicate links.',
+        ),
+      };
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            result == LibraryCheck.healthy
+                ? t('База в порядке', 'Database looks good')
+                : t('Найдены проблемы', 'Problems found'),
+          ),
+          content: SizedBox(width: 410, child: Text(message)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(t('Закрыть', 'Close')),
+            ),
+          ],
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        report(t('Не удалось проверить базу', 'Could not check the database'));
+      }
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.tr;
@@ -278,6 +336,13 @@ class _LibraryDataActionsState extends State<LibraryDataActions> {
               onPressed: working ? null : restore,
               icon: const Icon(Icons.restore),
               label: Text(t('Восстановить из копии', 'Restore from backup')),
+            ),
+            OutlinedButton.icon(
+              onPressed: working ? null : checkIntegrity,
+              icon: const Icon(Icons.fact_check_outlined),
+              label: Text(
+                t('Проверить целостность базы', 'Check database integrity'),
+              ),
             ),
             TextButton(
               onPressed: working ? null : () => export(LibraryExport.json),
