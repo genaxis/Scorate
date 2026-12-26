@@ -39,9 +39,10 @@ bool FlutterWindow::OnCreate() {
     const auto& method = call.method_name();
     if (method == "cover") {
       filter = L"PNG, JPEG, WebP\0*.png;*.jpg;*.jpeg;*.webp\0\0";
-    } else if (method == "saveTierPng") {
+    } else if (method == "saveTierPng" || method == "saveCardPng") {
       filter = L"PNG\0*.png\0\0";
-      default_name = L"Scorate-tier-list.png";
+      default_name = method == "saveTierPng" ? L"Scorate-tier-list.png"
+                                             : L"Scorate-card.png";
       extension = L"png";
     } else if (method == "openLibraryCopy" || method == "saveLibraryCopy") {
       filter = L"SQLite\0*.sqlite;*.sqlite3;*.db\0\0";

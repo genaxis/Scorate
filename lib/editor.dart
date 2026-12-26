@@ -56,6 +56,10 @@ class _EditorState extends State<Editor> {
       ? null
       : widget.library.cover(item.id);
   bool changed = false;
+  late Uint8List? backdrop = item.updated == 0
+      ? null
+      : widget.library.backdrop(item.id);
+  bool backdropChanged = false;
   String? error;
 
   late String description = item.description,
@@ -318,13 +322,18 @@ class _EditorState extends State<Editor> {
   }
 
   double? number(String s) => double.tryParse(s.trim().replaceAll(',', '.'));
-  Future<void> pick() async {
+  Future<void> pick({bool forBackdrop = false}) async {
     try {
       final bytes = await pickLocalCover();
       if (mounted && bytes != null) {
         setState(() {
-          image = bytes;
-          changed = true;
+          if (forBackdrop) {
+            backdrop = bytes;
+            backdropChanged = true;
+          } else {
+            image = bytes;
+            changed = true;
+          }
           error = null;
         });
       }
@@ -333,8 +342,8 @@ class _EditorState extends State<Editor> {
         setState(
           () => error = failure is CoverTooLarge
               ? context.tr(
-                  'Обложка должна быть меньше 12 МБ',
-                  'Cover must be smaller than 12 MB',
+                  'Изображение должно быть меньше 12 МБ',
+                  'Image must be smaller than 12 MB',
                 )
               : context.tr(
                   'Не удалось открыть изображение',
@@ -426,6 +435,8 @@ class _EditorState extends State<Editor> {
         ),
         image: changed ? image : null,
         clear: changed && image == null,
+        backdrop: backdropChanged ? backdrop : null,
+        clearBackdrop: backdropChanged && backdrop == null,
         expectedVersion: item.updated == 0 ? null : item.updated,
       );
       if (!saved) {
@@ -687,6 +698,36 @@ class _EditorState extends State<Editor> {
                 Text(
                   context.tr('О произведении', 'About'),
                   style: Theme.of(context).textTheme.titleMedium,
+                ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () => pick(forBackdrop: true),
+                      icon: const Icon(Icons.wallpaper_outlined),
+                      label: Text(
+                        backdrop == null
+                            ? context.tr(
+                                'Выбрать фон страницы',
+                                'Choose page background',
+                              )
+                            : context.tr(
+                                'Заменить фон страницы',
+                                'Replace page background',
+                              ),
+                      ),
+                    ),
+                    if (backdrop != null)
+                      TextButton(
+                        onPressed: () => setState(() {
+                          backdrop = null;
+                          backdropChanged = true;
+                        }),
+                        child: Text(
+                          context.tr('Убрать фон', 'Remove background'),
+                        ),
+                      ),
+                  ],
                 ),
                 field(
                   context.tr('Длительность, мин', 'Duration, min'),

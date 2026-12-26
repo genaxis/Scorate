@@ -45,7 +45,7 @@ void main() {
       );
       final second = Entry(title: 'Продолжение', score: 8);
       final cover = Uint8List.fromList([1, 2, 3]);
-      library.save(first, image: cover);
+      library.save(first, image: cover, backdrop: cover);
       library.save(second);
       final preferences = Preferences(library);
       addTearDown(preferences.dispose);
@@ -89,6 +89,7 @@ void main() {
       expect(preferences.savedFilters['Сериалы']?.category, 1);
       expect(library.find(first.id)?.title, 'Оригинал');
       expect(library.cover(first.id), cover);
+      expect(library.backdrop(first.id), cover);
       expect(library.history(first.id).single['score'], 9);
       expect(library.find(first.id)?.tracking, first.tracking);
       expect(library.diary(first.id).single.tracking, first.tracking);

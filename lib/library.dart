@@ -239,6 +239,11 @@ class Library {
         category INTEGER NOT NULL, previous_status INTEGER NOT NULL,
         status INTEGER NOT NULL, season INTEGER NOT NULL,
         progress INTEGER NOT NULL, total INTEGER NOT NULL)''');
+      db.execute('''CREATE TABLE IF NOT EXISTS entry_backdrops(
+        entry_id TEXT PRIMARY KEY, image BLOB NOT NULL)''');
+      db.execute(
+        'CREATE INDEX IF NOT EXISTS entries_trash_date ON entries(updated) WHERE deleted=1',
+      );
       db.execute(
         'CREATE INDEX IF NOT EXISTS entry_diary_date ON entry_diary(entry_id,changed)',
       );
@@ -275,6 +280,10 @@ class Library {
       .firstOrNull;
   Uint8List? cover(String id) =>
       db.select('SELECT cover FROM entries WHERE id=?', [id]).first['cover'];
+  Uint8List? backdrop(String id) => db.select(
+    'SELECT image FROM entry_backdrops WHERE entry_id=?',
+    [id],
+  ).firstOrNull?['image'];
   ResultSet history(String id) => db.select(
     'SELECT changed,score FROM history WHERE id=? ORDER BY changed DESC',
     [id],
@@ -328,6 +337,8 @@ class Library {
     Entry item, {
     Uint8List? image,
     bool clear = false,
+    Uint8List? backdrop,
+    bool clearBackdrop = false,
     int? expectedVersion,
   }) {
     db.execute('BEGIN IMMEDIATE');
@@ -359,6 +370,14 @@ class Library {
         [item.id, now, now, jsonEncode(item.fields), image, clear ? 1 : 0],
       );
       _recordTracking(item.id, now, item.category, previous, item.tracking);
+      if (clearBackdrop) {
+        db.execute('DELETE FROM entry_backdrops WHERE entry_id=?', [item.id]);
+      } else if (backdrop != null) {
+        db.execute('INSERT OR REPLACE INTO entry_backdrops VALUES(?,?)', [
+          item.id,
+          backdrop,
+        ]);
+      }
       db.execute('COMMIT');
       return true;
     } catch (_) {

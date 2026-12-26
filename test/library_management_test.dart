@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'dart:typed_data';
 import 'package:scorate/collection_store.dart';
 import 'package:scorate/library.dart';
 import 'package:scorate/library_filters.dart';
@@ -8,6 +9,66 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   configureStorage();
+  test('Trash expiry works before Collections has been opened', () {
+    final library = Library(sqlite3.openInMemory());
+    addTearDown(library.db.dispose);
+    final rankings = RankingsStore(library.db);
+    final item = Entry(title: 'Удалено до первого открытия коллекций');
+    library.save(item);
+    library.deleteEntries([item.id]);
+    final cutoff = DateTime.now().add(const Duration(seconds: 1));
+    expect(purgeTrash(library, rankings, cutoff), 1);
+    expect(library.trash(), isEmpty);
+  });
+  test(
+    'Trash retention removes expired rows and links but keeps recent deletions',
+    () {
+      final library = Library(sqlite3.openInMemory());
+      addTearDown(library.db.dispose);
+      final collection = CollectionStore(library.db);
+      final rankings = RankingsStore(library.db);
+      final expired = Entry(title: 'Просрочено', score: 9, status: 2);
+      final recent = Entry(title: 'Недавно');
+      final kept = Entry(title: 'Осталось', score: 8);
+      library.save(expired, backdrop: Uint8List.fromList([1, 2, 3]));
+      library.save(recent);
+      library.save(kept);
+      final group = collection.save(
+        name: 'Тест',
+        description: '',
+        franchise: false,
+        cover: null,
+      );
+      collection.addMembers(group, [expired.id, kept.id]);
+      final board = rankings.createBoard('Топ');
+      rankings.editBoard(
+        board,
+        (board) => board.pool.addAll([expired.id, kept.id]),
+      );
+      rankings.vote(expired.id, kept.id);
+      library.deleteEntries([expired.id, recent.id]);
+      final cutoff = DateTime.now().subtract(const Duration(days: 7));
+      library.db.execute('UPDATE entries SET updated=? WHERE id=?', [
+        cutoff.microsecondsSinceEpoch,
+        expired.id,
+      ]);
+
+      expect(purgeTrash(library, rankings, cutoff), 1);
+      expect(library.trash().single.id, recent.id);
+      expect(library.history(expired.id), isEmpty);
+      expect(library.diary(expired.id), isEmpty);
+      expect(library.backdrop(expired.id), isNull);
+      expect(rankings.board(board)?.pool, [kept.id]);
+      expect(rankings.duels().standings, isEmpty);
+      expect(
+        library.db
+            .select('SELECT entry_id FROM collection_entries')
+            .single['entry_id'],
+        kept.id,
+      );
+      expect(purgeTrash(library, rankings, cutoff), 0);
+    },
+  );
 
   test(
     'Merge preserves the kept progress, moves links and retains the other entry in trash',

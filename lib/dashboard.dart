@@ -195,58 +195,53 @@ class _DashboardState extends State<Dashboard> {
 
     String date(int time) =>
         local.formatShortDate(DateTime.fromMicrosecondsSinceEpoch(time));
-    final modules = <Widget>[];
+    final modules = <DashboardSection, Widget>{};
     if (prefs.showDashboardSection(DashboardSection.inProgress)) {
-      modules.add(
-        module(
-          DashboardSection.inProgress,
-          items.where((item) => item.inProgress).toList(),
-          t(
-            'Здесь будут записи в процессе и на повторе.',
-            'Entries in progress or being revisited will appear here.',
-          ),
-          detail: (item) =>
-              item.total > 0 || item.progress > 0 || item.season > 0
-              ? progressLabel(context, item.category, item.tracking)
-              : null,
-          openAll: widget.onContinue,
+      modules[DashboardSection.inProgress] = module(
+        DashboardSection.inProgress,
+        items.where((item) => item.inProgress).toList(),
+        t(
+          'Здесь будут записи в процессе и на повторе.',
+          'Entries in progress or being revisited will appear here.',
         ),
+        detail: (item) => item.total > 0 || item.progress > 0 || item.season > 0
+            ? progressLabel(context, item.category, item.tracking)
+            : null,
+        openAll: widget.onContinue,
       );
     }
     if (prefs.showDashboardSection(DashboardSection.planned)) {
       final planned = items.where((item) => item.status == 0).toList();
       final picked = planned.where((item) => item.id == pickedId).firstOrNull;
-      modules.add(
-        module(
-          DashboardSection.planned,
-          planned,
-          t('Список планов пока пуст.', 'Your plans are empty.'),
-          footer: planned.isEmpty
-              ? null
-              : Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  children: [
-                    TextButton.icon(
-                      onPressed: () => pick(planned),
-                      icon: const Icon(Icons.shuffle, size: 17),
-                      label: Text(
-                        picked != null && planned.length > 1
-                            ? t('Другой вариант', 'Pick another')
-                            : t('Выбрать случайно', 'Pick at random'),
+      modules[DashboardSection.planned] = module(
+        DashboardSection.planned,
+        planned,
+        t('Список планов пока пуст.', 'Your plans are empty.'),
+        footer: planned.isEmpty
+            ? null
+            : Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => pick(planned),
+                    icon: const Icon(Icons.shuffle, size: 17),
+                    label: Text(
+                      picked != null && planned.length > 1
+                          ? t('Другой вариант', 'Pick another')
+                          : t('Выбрать случайно', 'Pick at random'),
+                    ),
+                  ),
+                  if (picked != null)
+                    Tooltip(
+                      message: t('Открыть запись', 'Open entry'),
+                      child: TextButton(
+                        onPressed: () => widget.onOpen(picked),
+                        child: Text(picked.title),
                       ),
                     ),
-                    if (picked != null)
-                      Tooltip(
-                        message: t('Открыть запись', 'Open entry'),
-                        child: TextButton(
-                          onPressed: () => widget.onOpen(picked),
-                          child: Text(picked.title),
-                        ),
-                      ),
-                  ],
-                ),
-        ),
+                ],
+              ),
       );
     }
     if (prefs.showDashboardSection(DashboardSection.recentlyAdded)) {
@@ -255,16 +250,14 @@ class _DashboardState extends State<Dashboard> {
           final created = b.created.compareTo(a.created);
           return created == 0 ? b.id.compareTo(a.id) : created;
         });
-      modules.add(
-        module(
-          DashboardSection.recentlyAdded,
-          entries,
-          t(
-            'Добавь первую запись в библиотеку.',
-            'Add your first library entry.',
-          ),
-          detail: (item) => date(item.created),
+      modules[DashboardSection.recentlyAdded] = module(
+        DashboardSection.recentlyAdded,
+        entries,
+        t(
+          'Добавь первую запись в библиотеку.',
+          'Add your first library entry.',
         ),
+        detail: (item) => date(item.created),
       );
     }
     if (prefs.showDashboardSection(DashboardSection.recentlyRated)) {
@@ -281,27 +274,23 @@ class _DashboardState extends State<Dashboard> {
                 widget.ratingDates[a.id]!,
               ),
             );
-      modules.add(
-        module(
-          DashboardSection.recentlyRated,
-          entries,
-          t(
-            'Поставь личную оценку, чтобы запись появилась здесь.',
-            'Give an entry a personal rating to see it here.',
-          ),
-          detail: (item) => date(widget.ratingDates[item.id]!),
+      modules[DashboardSection.recentlyRated] = module(
+        DashboardSection.recentlyRated,
+        entries,
+        t(
+          'Поставь личную оценку, чтобы запись появилась здесь.',
+          'Give an entry a personal rating to see it here.',
         ),
+        detail: (item) => date(widget.ratingDates[item.id]!),
       );
     }
     if (prefs.showDashboardSection(DashboardSection.favourites)) {
-      modules.add(
-        module(
-          DashboardSection.favourites,
-          items.where((entry) => entry.favorite).toList(),
-          t(
-            'Нажми сердце на карточке, чтобы добавить её сюда.',
-            'Press the heart on a card to add it here.',
-          ),
+      modules[DashboardSection.favourites] = module(
+        DashboardSection.favourites,
+        items.where((entry) => entry.favorite).toList(),
+        t(
+          'Нажми сердце на карточке, чтобы добавить её сюда.',
+          'Press the heart on a card to add it here.',
         ),
       );
     }
@@ -402,8 +391,13 @@ class _DashboardState extends State<Dashboard> {
                   spacing: 12,
                   runSpacing: 12,
                   children: [
-                    for (final part in modules)
-                      SizedBox(width: width, child: part),
+                    for (final section in prefs.dashboardOrder)
+                      if (modules[section] case final part?)
+                        SizedBox(
+                          key: ValueKey(section),
+                          width: width,
+                          child: part,
+                        ),
                   ],
                 );
               },

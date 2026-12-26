@@ -1,5 +1,4 @@
-import 'dart:typed_data';
-
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
@@ -16,7 +15,7 @@ class LibraryCard extends StatefulWidget {
     required this.onOpen,
     required this.onEdit,
     required this.onToggleFavorite,
-    required this.onRate,
+    this.onRate,
     this.selected = false,
     this.onSelected,
   });
@@ -28,14 +27,60 @@ class LibraryCard extends StatefulWidget {
   final bool row;
   final bool selected;
   final ValueChanged<bool>? onSelected;
-  final VoidCallback onOpen, onEdit, onToggleFavorite, onRate;
+  final VoidCallback onOpen, onEdit, onToggleFavorite;
+  final ValueChanged<double?>? onRate;
 
   @override
   State<LibraryCard> createState() => _LibraryCardState();
 }
 
 class _LibraryCardState extends State<LibraryCard> {
+  static const controlSize = 34.0;
+  static const coverControl = Color(0xe0212325);
   bool hovering = false;
+  bool ratingOpen = false, invalidRating = false;
+  TextEditingController? _ratingInput;
+
+  @override
+  void didUpdateWidget(LibraryCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.onRate == null) ratingOpen = false;
+  }
+
+  @override
+  void dispose() {
+    _ratingInput?.dispose();
+    super.dispose();
+  }
+
+  void beginRating() {
+    final controller = _ratingInput ??= TextEditingController();
+    final text = item.score?.toStringAsFixed(1) ?? '';
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection(baseOffset: 0, extentOffset: text.length),
+    );
+    setState(() {
+      invalidRating = false;
+      ratingOpen = true;
+    });
+  }
+
+  void cancelRating() {
+    if (ratingOpen) setState(() => ratingOpen = false);
+  }
+
+  void submitRating(String input) {
+    final text = input.trim();
+    final value = double.tryParse(text.replaceAll(',', '.'));
+    if (text.isNotEmpty &&
+        (value == null || !value.isFinite || value < 0 || value > 10)) {
+      setState(() => invalidRating = true);
+      return;
+    }
+    cancelRating();
+    widget.onRate?.call(value);
+  }
 
   Entry get item => widget.item;
   Preferences get prefs => widget.prefs;
@@ -44,14 +89,9 @@ class _LibraryCardState extends State<LibraryCard> {
     tooltip: context.tr('Редактировать запись', 'Edit entry'),
     icon: const Icon(Icons.edit_outlined),
     onPressed: widget.onEdit,
-    style: ButtonStyle(
-      backgroundColor: onCover
-          ? const WidgetStatePropertyAll(Color(0xe0212325))
-          : null,
-      foregroundColor: enabledColour(onCover ? Colors.white : context.muted),
-      minimumSize: const WidgetStatePropertyAll(Size.square(34)),
-      padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    style: cardControl(
+      onCover ? Colors.white : context.muted,
+      onCover: onCover,
     ),
   );
 
@@ -60,10 +100,10 @@ class _LibraryCardState extends State<LibraryCard> {
         ? context.tr('Снять выделение', 'Deselect entry')
         : context.tr('Выделить запись', 'Select entry'),
     child: Material(
-      color: const Color(0xe0212325),
+      color: coverControl,
       borderRadius: controlRadius,
       child: SizedBox.square(
-        dimension: 32,
+        dimension: controlSize,
         child: Checkbox(
           value: widget.selected,
           onChanged: (value) => widget.onSelected?.call(value == true),
@@ -86,60 +126,117 @@ class _LibraryCardState extends State<LibraryCard> {
       isSelected: selected,
       icon: const Icon(Icons.favorite_border),
       selectedIcon: const Icon(Icons.favorite),
-      style: ButtonStyle(
-        backgroundColor: onCover
-            ? const WidgetStatePropertyAll(Color(0xe0212325))
-            : null,
-        foregroundColor: enabledColour(
-          selected
-              ? const Color(0xffef454d)
-              : onCover
-              ? Colors.white
-              : context.muted,
-        ),
-        minimumSize: const WidgetStatePropertyAll(Size.square(34)),
-        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      style: cardControl(
+        selected
+            ? const Color(0xffef454d)
+            : onCover
+            ? Colors.white
+            : context.muted,
+        onCover: onCover,
       ),
     );
   }
+
+  ButtonStyle cardControl(Color color, {required bool onCover}) => ButtonStyle(
+    backgroundColor: onCover
+        ? const WidgetStatePropertyAll(coverControl)
+        : null,
+    foregroundColor: enabledColour(color),
+    fixedSize: const WidgetStatePropertyAll(Size.square(controlSize)),
+    minimumSize: const WidgetStatePropertyAll(Size.square(controlSize)),
+    padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    overlayColor: onCover ? controlOverlay(Colors.white, Colors.white) : null,
+  );
 
   Widget rating({required bool onCover}) {
     final score = item.score;
     final color = score == null
         ? (onCover ? Colors.white70 : context.muted)
         : prefs.score(context, score, onCover: onCover);
-    final darkBadge = color.computeLuminance() > .17;
-    return Tooltip(
-      message: score == null
-          ? context.tr('Поставить оценку', 'Give a rating')
-          : context.tr('Личная оценка', 'Personal rating'),
-      child: TextButton(
-        onPressed: widget.onRate,
-        style: ButtonStyle(
-          backgroundColor: WidgetStatePropertyAll(
-            onCover
-                ? (darkBadge
-                      ? const Color(0xf2212325)
-                      : const Color(0xfff8f6f0))
-                : color.withValues(alpha: .12),
-          ),
-          foregroundColor: enabledColour(color),
-          minimumSize: const WidgetStatePropertyAll(Size(34, 30)),
-          padding: const WidgetStatePropertyAll(
-            EdgeInsets.symmetric(horizontal: 7),
-          ),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    final scheme = Theme.of(context).colorScheme;
+    final content = score == null
+        ? const Icon(Icons.star_border, size: 18)
+        : Text(
+            score.toStringAsFixed(1),
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+          );
+    if (ratingOpen) {
+      final border = OutlineInputBorder(
+        borderRadius: controlRadius,
+        borderSide: BorderSide(
+          color: invalidRating ? scheme.error : scheme.primary,
         ),
-        child: score == null
-            ? const Icon(Icons.star_border, size: 17)
-            : Text(
-                score.toStringAsFixed(1),
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
+      );
+      return SizedBox.square(
+        dimension: controlSize,
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): cancelRating,
+          },
+          child: Focus(
+            onFocusChange: (focused) {
+              if (!focused) cancelRating();
+            },
+            child: TextField(
+              controller: _ratingInput,
+              autofocus: true,
+              onTapOutside: (_) => cancelRating(),
+              onEditingComplete: () {},
+              onSubmitted: submitRating,
+              onChanged: (_) {
+                if (invalidRating) setState(() => invalidRating = false);
+              },
+              textAlign: TextAlign.center,
+              textAlignVertical: TextAlignVertical.center,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
               ),
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              decoration: InputDecoration(
+                fillColor: scheme.surface,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+                border: border,
+                enabledBorder: border,
+                focusedBorder: border,
+                hintText: '—',
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (widget.onRate == null) {
+      return SizedBox.square(
+        key: const ValueKey('cover-rating'),
+        dimension: controlSize,
+        child: Semantics(
+          label: context.tr('Личная оценка', 'Personal rating'),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: onCover ? coverControl : null,
+              borderRadius: controlRadius,
+            ),
+            child: Center(
+              child: DefaultTextStyle.merge(
+                style: TextStyle(color: color),
+                child: score == null ? const Text('—') : content,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    return Tooltip(
+      message: context.tr(
+        'Оценка 0–10 · Enter сохраняет',
+        'Rating 0–10 · Enter saves',
+      ),
+      child: TextButton(
+        key: const ValueKey('cover-rating'),
+        onPressed: beginRating,
+        style: cardControl(color, onCover: onCover),
+        child: content,
       ),
     );
   }

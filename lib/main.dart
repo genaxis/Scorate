@@ -53,60 +53,62 @@ void main() {
   }
 }
 
-ThemeData design(Brightness brightness, {Color? accent}) {
+ThemeData design(
+  Brightness brightness, {
+  Color? accent,
+  VisualPalette palette = VisualPalette.classic,
+}) {
   final dark = brightness == Brightness.dark;
-  final base = Color(dark ? 0xff121416 : 0xfff8f6f0);
+  final defaultAccent = palette.accent(dark);
+  Color surface(int night, int day) => Color.alphaBlend(
+    defaultAccent.withValues(
+      alpha: palette == VisualPalette.classic
+          ? 0
+          : dark
+          ? .075
+          : .06,
+    ),
+    Color(dark ? night : day),
+  );
+  final base = surface(0xff121416, 0xfff8f6f0);
   final ink = Color(dark ? 0xfff3efe7 : 0xff252521);
-  final defaultAccent = Color(dark ? 0xffff946f : 0xffa93619);
   final seeded = ColorScheme.fromSeed(
     seedColor: accent ?? defaultAccent,
     brightness: brightness,
   );
   final signal = accent == null ? defaultAccent : seeded.primary;
   const panelShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.all(Radius.circular(6)),
+    borderRadius: BorderRadius.all(Radius.circular(12)),
   );
   final scheme = seeded.copyWith(
     surface: base,
     onSurface: ink,
     primary: signal,
     onPrimary: accent == null
-        ? Color(dark ? 0xff291710 : 0xffffffff)
+        ? Color(dark ? 0xff17191c : 0xffffffff)
         : seeded.onPrimary,
     onSurfaceVariant: Color(dark ? 0xffb4b6b5 : 0xff62635e),
-    surfaceContainerLow: Color(dark ? 0xff202325 : 0xfffdfbf6),
-    surfaceContainer: Color(dark ? 0xff25282a : 0xfff0ede6),
-    surfaceContainerHighest: Color(dark ? 0xff2e3234 : 0xffeae7df),
+    surfaceContainerLow: surface(0xff202325, 0xfffdfbf6),
+    surfaceContainer: surface(0xff25282a, 0xfff0ede6),
+    surfaceContainerHighest: surface(0xff2e3234, 0xffeae7df),
     outlineVariant: Color(dark ? 0xff3d4143 : 0xffd6d2c8),
   );
   final inputBorder = OutlineInputBorder(
     borderRadius: controlRadius,
     borderSide: BorderSide(color: scheme.outlineVariant),
   );
-  final overlay = WidgetStateProperty.resolveWith<Color?>((states) {
-    if (states.contains(WidgetState.disabled)) return null;
-    if (states.contains(WidgetState.pressed)) {
-      return scheme.onSurface.withValues(alpha: .15);
-    }
-    if (states.contains(WidgetState.hovered)) {
-      return scheme.onSurface.withValues(alpha: .085);
-    }
-    if (states.contains(WidgetState.focused)) {
-      return scheme.primary.withValues(alpha: .13);
-    }
-    return null;
-  });
+  final overlay = controlOverlay(signal, scheme.onSurface);
   final controls = ButtonStyle(
     shape: const WidgetStatePropertyAll(controlShape),
     overlayColor: overlay,
-    animationDuration: const Duration(milliseconds: 160),
+    animationDuration: const Duration(milliseconds: 115),
   );
   final outline = WidgetStateProperty.resolveWith<BorderSide?>((states) {
     if (states.contains(WidgetState.disabled)) return null;
     return BorderSide(
       color: states.contains(WidgetState.hovered)
           ? Color.alphaBlend(
-              scheme.onSurface.withValues(alpha: .18),
+              signal.withValues(alpha: .40),
               scheme.outlineVariant,
             )
           : scheme.outlineVariant,
@@ -121,6 +123,19 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     hoverColor: scheme.onSurface.withValues(alpha: .085),
     focusColor: scheme.primary.withValues(alpha: .13),
     splashFactory: NoSplash.splashFactory,
+    tooltipTheme: TooltipThemeData(
+      waitDuration: const Duration(milliseconds: 650),
+      showDuration: const Duration(milliseconds: 1800),
+      preferBelow: false,
+      decoration: BoxDecoration(
+        color: scheme.inverseSurface,
+        borderRadius: controlRadius,
+      ),
+      textStyle: TextStyle(color: scheme.onInverseSurface, fontSize: 12),
+    ),
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {TargetPlatform.windows: ScoratePageTransitions()},
+    ),
     dialogTheme: DialogThemeData(
       shape: panelShape,
       backgroundColor: scheme.surfaceContainerLow,
@@ -132,6 +147,7 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     filledButtonTheme: FilledButtonThemeData(
       style: controls.copyWith(
         minimumSize: const WidgetStatePropertyAll(Size(0, 40)),
+        overlayColor: controlOverlay(scheme.onPrimary, scheme.onPrimary),
       ),
     ),
     textButtonTheme: TextButtonThemeData(style: controls),
@@ -143,6 +159,36 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     ),
     iconButtonTheme: IconButtonThemeData(
       style: controls.copyWith(iconSize: const WidgetStatePropertyAll(19)),
+    ),
+    sliderTheme: SliderThemeData(
+      trackHeight: 3,
+      activeTrackColor: signal,
+      inactiveTrackColor: scheme.outlineVariant,
+      thumbColor: signal,
+      overlayColor: signal.withValues(alpha: .15),
+      trackShape: const RoundedRectSliderTrackShape(),
+      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 13),
+      tickMarkShape: SliderTickMarkShape.noTickMark,
+    ),
+    switchTheme: SwitchThemeData(
+      overlayColor: overlay,
+      thumbColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? scheme.onPrimary
+            : scheme.onSurfaceVariant,
+      ),
+      trackColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? signal
+            : scheme.surfaceContainerHighest,
+      ),
+      trackOutlineColor: WidgetStateProperty.resolveWith(
+        (states) => states.contains(WidgetState.selected)
+            ? Colors.transparent
+            : scheme.outlineVariant,
+      ),
+      trackOutlineWidth: const WidgetStatePropertyAll(1),
     ),
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: controls.copyWith(
@@ -223,8 +269,16 @@ class _ScorateState extends State<Scorate> {
       locale: Locale(prefs.lang),
       supportedLocales: const [Locale('ru'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: design(Brightness.light, accent: prefs.accent),
-      darkTheme: design(Brightness.dark, accent: prefs.accent),
+      theme: design(
+        Brightness.light,
+        accent: prefs.accent,
+        palette: prefs.palette,
+      ),
+      darkTheme: design(
+        Brightness.dark,
+        accent: prefs.accent,
+        palette: prefs.palette,
+      ),
       themeMode: ThemeMode.values.byName(prefs.mode),
       scrollBehavior: const ScorateScrollBehavior(),
       builder: (_, child) => Listener(
@@ -271,10 +325,27 @@ class _HomeState extends State<Home> {
   void initState() {
     super.initState();
     if (File('${widget.folder.path}/library.sqlite').existsSync()) {
-      timer = Timer.periodic(const Duration(seconds: 30), (_) => backup());
+      timer = Timer.periodic(
+        const Duration(seconds: 30),
+        (_) => maintainLibrary(),
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) backup();
+        if (mounted) maintainLibrary();
       });
+    }
+  }
+
+  Future<void> maintainLibrary() async {
+    await backup();
+    if (!mounted || prefs.trashDays == 0) return;
+    try {
+      purgeTrash(
+        db,
+        rankings,
+        DateTime.now().subtract(Duration(days: prefs.trashDays)),
+      );
+    } catch (_) {
+      // A locked database can be retried on the next maintenance pass.
     }
   }
 
@@ -418,67 +489,10 @@ class _HomeState extends State<Home> {
     ),
   );
 
-  Future<void> rate(Entry item) async {
+  void rate(Entry item, double? score) {
     final t = context.tr;
-    var input = item.score?.toStringAsFixed(1) ?? '';
-    final result = await showDialog<String>(
-      context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) {
-          final value = double.tryParse(input.trim().replaceAll(',', '.'));
-          final valid =
-              input.trim().isEmpty ||
-              (value != null && value.isFinite && value >= 0 && value <= 10);
-          void submit() {
-            if (valid) Navigator.pop(context, value?.toString() ?? '');
-          }
-
-          return AlertDialog(
-            title: Text(t('Изменить оценку', 'Change rating')),
-            content: SizedBox(
-              width: 330,
-              child: TextFormField(
-                autofocus: true,
-                initialValue: input,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  labelText: t('Оценка / 10', 'Rating / 10'),
-                  errorText: valid
-                      ? null
-                      : t(
-                          'Введите число от 0 до 10',
-                          'Enter a number from 0 to 10',
-                        ),
-                  helperText: item.title,
-                ),
-                onChanged: (text) => update(() => input = text),
-                onFieldSubmitted: (_) => submit(),
-              ),
-            ),
-            actions: [
-              if (item.score != null)
-                TextButton(
-                  onPressed: () => Navigator.pop(context, ''),
-                  child: Text(t('Снять оценку', 'Remove rating')),
-                ),
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(t('Отмена', 'Cancel')),
-              ),
-              FilledButton(
-                onPressed: valid ? submit : null,
-                child: Text(t('Сохранить', 'Save')),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    if (!mounted || result == null) return;
     try {
-      final saved = db.setScore(item.id, item.score, double.tryParse(result));
+      final saved = db.setScore(item.id, item.score, score);
       reload();
       if (!saved) {
         notify(
@@ -732,7 +746,7 @@ class _HomeState extends State<Home> {
           }
         }
       case _LibraryTool.trash:
-        await showTrash(context, db, reload);
+        await showTrash(context, db, reload, retentionDays: prefs.trashDays);
       case _LibraryTool.recommend:
         await recommend();
     }
@@ -867,37 +881,47 @@ class _HomeState extends State<Home> {
       final selected = page == i;
       final color = selected ? scheme.primary : scheme.onSurfaceVariant;
       return Semantics(
+        key: ValueKey('navigation-$i'),
         selected: selected,
-        child: Tooltip(
-          message: labels[i],
-          child: TextButton(
-            onPressed: () => navigate(i, category),
-            style: ButtonStyle(
-              minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
-              padding: WidgetStatePropertyAll(
-                EdgeInsets.symmetric(horizontal: narrow ? 10 : 16),
+        child: TooltipVisibility(
+          visible: narrow,
+          child: Tooltip(
+            message: labels[i],
+            excludeFromSemantics: !narrow,
+            child: TextButton(
+              onPressed: () => navigate(i, category),
+              style: ButtonStyle(
+                minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
+                padding: WidgetStatePropertyAll(
+                  EdgeInsets.symmetric(horizontal: narrow ? 10 : 16),
+                ),
+                foregroundColor: enabledColour(color),
+                backgroundColor: selected
+                    ? WidgetStatePropertyAll(
+                        scheme.primary.withValues(alpha: .09),
+                      )
+                    : null,
               ),
-              foregroundColor: enabledColour(color),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 8,
-              children: [
-                if (narrow) Icon(icons[i], size: 19),
-                if (!narrow)
-                  Flexible(
-                    child: Text(
-                      labels[i],
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [
+                  if (narrow) Icon(icons[i], size: 19),
+                  if (!narrow)
+                    Flexible(
+                      child: Text(
+                        labels[i],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                        ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1072,7 +1096,7 @@ class _HomeState extends State<Home> {
           })
         : null,
     onOpen: () => showEntry(item),
-    onRate: () => rate(item),
+    onRate: editingLibrary ? (score) => rate(item, score) : null,
     onEdit: () => edit(item),
     onToggleFavorite: () {
       db.toggleFavorite(item.id);
@@ -1485,12 +1509,12 @@ class _HomeState extends State<Home> {
                 child: TweenAnimationBuilder<double>(
                   key: ValueKey(page),
                   tween: Tween(begin: 0, end: 1),
-                  duration: motion(context, 190),
+                  duration: motion(context, 145),
                   curve: Curves.easeOutCubic,
                   builder: (_, progress, child) => Opacity(
-                    opacity: .20 + progress * .80,
+                    opacity: .72 + progress * .28,
                     child: Transform.translate(
-                      offset: Offset(0, (1 - progress) * 5),
+                      offset: Offset(0, (1 - progress) * 3),
                       child: child,
                     ),
                   ),

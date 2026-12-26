@@ -60,6 +60,7 @@ const _tables = {
   'history': ['id', 'changed', 'score'],
   'preferences': ['name', 'value'],
   'entry_activity': ['entry_id', 'changed', 'kind'],
+  'entry_backdrops': ['entry_id', 'image'],
   'entry_diary': [
     'entry_id',
     'changed',

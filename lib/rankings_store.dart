@@ -154,6 +154,23 @@ class RankingsStore {
   void deleteBoard(int id) =>
       db.execute('DELETE FROM tier_boards WHERE id=?', [id]);
 
+  // Called within the transaction that permanently deletes the entries.
+  void dropEntries(Set<String> ids) {
+    if (ids.isEmpty) return;
+    for (final row in db.select('SELECT id,name,data FROM tier_boards')) {
+      final board = TierBoard.read(row);
+      if (!board.entries.any(ids.contains)) continue;
+      board.pool.removeWhere(ids.contains);
+      for (final rank in board.ranks) {
+        rank.entries.removeWhere(ids.contains);
+      }
+      db.execute('UPDATE tier_boards SET data=? WHERE id=?', [
+        board.encode(),
+        board.id,
+      ]);
+    }
+  }
+
   // Called inside the transaction that merges the library entries.
   void replaceEntry(String removed, String kept) {
     for (final row in db.select('SELECT id,name,data FROM tier_boards')) {

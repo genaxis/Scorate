@@ -221,6 +221,28 @@ class Preferences extends ChangeNotifier {
   bool get showYear => values['showYear'] != 'false';
   bool get showStatus => values['showStatus'] != 'false';
   bool get animateCards => values['animateCards'] != 'false';
+  VisualPalette get palette =>
+      VisualPalette.values
+          .where((palette) => palette.name == values['palette'])
+          .firstOrNull ??
+      VisualPalette.classic;
+  static const trashPeriods = [0, 1, 7, 30, 90];
+  int get trashDays {
+    final stored = int.tryParse(values['trashDays'] ?? '');
+    return trashPeriods.contains(stored) ? stored! : 0;
+  }
+
+  List<DashboardSection> get dashboardOrder {
+    final stored = (values['dashboardOrder'] ?? '').split(',');
+    final byName = {
+      for (final section in DashboardSection.values) section.name: section,
+    };
+    return <DashboardSection>{
+      for (final name in stored) ?byName[name],
+      ...DashboardSection.values,
+    }.toList();
+  }
+
   Map<String, FilterPreset> get savedFilters {
     try {
       final stored =
@@ -354,6 +376,57 @@ class Settings extends StatelessWidget {
     super.key,
     required this.dataActions,
   });
+
+  Future<void> orderHome(BuildContext context) async {
+    final order = prefs.dashboardOrder;
+    final t = context.tr;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text(t('Порядок блоков главной', 'Home section order')),
+          content: SizedBox(
+            width: 410,
+            height: 245,
+            child: ReorderableListView.builder(
+              buildDefaultDragHandles: false,
+              itemCount: order.length,
+              onReorderItem: (from, to) =>
+                  update(() => order.insert(to, order.removeAt(from))),
+              itemBuilder: (_, index) => ListTile(
+                key: ValueKey(order[index]),
+                title: Text(order[index].label(context)),
+                trailing: ReorderableDragStartListener(
+                  index: index,
+                  child: const MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: Icon(Icons.drag_handle),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(t('Отмена', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(t('Сохранить', 'Save')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      prefs.set(
+        'dashboardOrder',
+        order.map((section) => section.name).join(','),
+      );
+    }
+  }
+
   Future<String?> chooseColor(
     BuildContext context,
     String title,
@@ -712,14 +785,12 @@ class Settings extends StatelessWidget {
     ) => Row(
       children: [
         Expanded(child: Text(name)),
-        DropdownButton<String>(
-          borderRadius: controlRadius,
-          value: value,
-          items: [
-            for (final e in labels.entries)
-              DropdownMenuItem(value: e.key, child: Text(e.value)),
-          ],
-          onChanged: (v) => prefs.set(key, v!),
+        ControlMenu<String>(
+          tooltip: name,
+          label: labels[value],
+          selected: value,
+          options: [for (final e in labels.entries) (e.key, e.value)],
+          onSelected: (v) => prefs.set(key, v),
         ),
       ],
     );
@@ -738,6 +809,15 @@ class Settings extends StatelessWidget {
           'light': t('Светлая', 'Light'),
           'system': t('Системная', 'System'),
         }),
+        option(
+          t('Палитра оформления', 'Colour palette'),
+          'palette',
+          prefs.palette.name,
+          {
+            for (final palette in VisualPalette.values)
+              palette.name: palette.label(prefs.lang == 'ru'),
+          },
+        ),
         option(t('Язык', 'Language'), 'lang', prefs.lang, {
           'ru': 'Русский',
           'en': 'English',
@@ -787,6 +867,26 @@ class Settings extends StatelessWidget {
           label: '${prefs.undoSeconds}',
           onChanged: (v) => prefs.set('undoSeconds', v.round().toString()),
         ),
+        option(
+          t('Очищать корзину через', 'Clear trash after'),
+          'trashDays',
+          '${prefs.trashDays}',
+          {
+            '0': t('Никогда', 'Never'),
+            '1': t('1 день', '1 day'),
+            '7': t('7 дней', '7 days'),
+            '30': t('30 дней', '30 days'),
+            '90': t('90 дней', '90 days'),
+          },
+        ),
+        if (prefs.trashDays > 0)
+          Text(
+            t(
+              'Когда Scorate открыт, просроченные записи удаляются из корзины без возможности восстановления из неё.',
+              'While Scorate is open, expired entries are permanently removed from Trash.',
+            ),
+            style: TextStyle(color: context.muted),
+          ),
         const Divider(),
         label(t('ВНЕШНИЙ ВИД БИБЛИОТЕКИ', 'LIBRARY APPEARANCE')),
         option(
@@ -849,7 +949,12 @@ class Settings extends StatelessWidget {
         ),
         const Divider(),
         label(t('БЛОКИ ГЛАВНОЙ', 'HOME SECTIONS')),
-        for (final section in DashboardSection.values)
+        TextButton.icon(
+          onPressed: () => orderHome(context),
+          icon: const Icon(Icons.reorder),
+          label: Text(t('Порядок блоков', 'Section order')),
+        ),
+        for (final section in prefs.dashboardOrder)
           toggle(
             section.label(context),
             section.preferenceKey,

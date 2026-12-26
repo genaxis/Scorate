@@ -7,6 +7,7 @@ import 'library.dart';
 import 'preferences.dart';
 import 'progress.dart';
 import 'recommendations.dart';
+import 'share_card.dart';
 
 class EntryDetails extends StatefulWidget {
   const EntryDetails({
@@ -57,6 +58,7 @@ class _EntryDetailsState extends State<EntryDetails> {
       );
     }
     final image = widget.library.cover(item.id);
+    final backdrop = widget.library.backdrop(item.id);
     final score = item.score;
     final calculated = item.calculated;
     final history = widget.library.history(item.id);
@@ -94,6 +96,32 @@ class _EntryDetailsState extends State<EntryDetails> {
         leading: const BackButton(),
         title: Text(t('Запись библиотеки', 'Library entry')),
         actions: [
+          if (score != null || calculated != null)
+            IconButton(
+              tooltip: t('Сохранить карточку с оценкой', 'Save rating card'),
+              icon: const Icon(Icons.download_outlined),
+              onPressed: () => saveShareCard(
+                context,
+                title: item.title,
+                subtitle: [
+                  context.types[item.category],
+                  if (item.year.isNotEmpty) item.year,
+                ].join(' · '),
+                cover: image,
+                metrics: [
+                  if (score != null)
+                    (
+                      t('Личная оценка', 'Personal rating'),
+                      '${score.toStringAsFixed(1)} / 10',
+                    ),
+                  if (calculated != null)
+                    (
+                      t('По критериям', 'Weighted rating'),
+                      '${calculated.toStringAsFixed(1)} / 10',
+                    ),
+                ],
+              ),
+            ),
           TextButton.icon(
             onPressed: () => edit(item),
             icon: const Icon(Icons.edit_outlined),
@@ -115,7 +143,17 @@ class _EntryDetailsState extends State<EntryDetails> {
                     borderRadius: BorderRadius.circular(6),
                     child: Stack(
                       children: [
-                        if (image != null)
+                        if (backdrop != null)
+                          Positioned.fill(
+                            child: Image.memory(
+                              backdrop,
+                              fit: BoxFit.cover,
+                              cacheWidth: 1050,
+                              errorBuilder: (_, _, _) =>
+                                  const SizedBox.shrink(),
+                            ),
+                          )
+                        else if (image != null)
                           Positioned.fill(
                             child: ImageFiltered(
                               imageFilter: ImageFilter.blur(
@@ -132,7 +170,9 @@ class _EntryDetailsState extends State<EntryDetails> {
                             ),
                           ),
                         ColoredBox(
-                          color: image == null
+                          color: backdrop != null
+                              ? scheme.surface.withValues(alpha: .74)
+                              : image == null
                               ? scheme.surfaceContainer
                               : scheme.surface.withValues(alpha: .91),
                           child: Padding(

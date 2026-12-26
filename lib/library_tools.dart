@@ -116,8 +116,9 @@ Future<FilterPreset?> manageSavedFilters(
 Future<void> showTrash(
   BuildContext context,
   Library library,
-  VoidCallback reload,
-) => showDialog<void>(
+  VoidCallback reload, {
+  int retentionDays = 0,
+}) => showDialog<void>(
   context: context,
   builder: (context) => StatefulBuilder(
     builder: (context, update) {
@@ -134,9 +135,25 @@ Future<void> showTrash(
                   itemCount: entries.length,
                   itemBuilder: (_, index) {
                     final item = entries[index];
+                    final expiry = retentionDays == 0
+                        ? null
+                        : DateTime.fromMicrosecondsSinceEpoch(
+                            item.updated,
+                          ).add(Duration(days: retentionDays));
+                    final date = expiry == null
+                        ? null
+                        : MaterialLocalizations.of(
+                            context,
+                          ).formatShortDate(expiry);
                     return ListTile(
                       title: Text(item.title),
-                      subtitle: Text(_entryLabel(context, item)),
+                      subtitle: Text(
+                        [
+                          _entryLabel(context, item),
+                          if (date != null)
+                            t('Очистится с $date', 'Expires on $date'),
+                        ].join(' · '),
+                      ),
                       trailing: IconButton(
                         tooltip: t('Восстановить запись', 'Restore entry'),
                         icon: const Icon(Icons.restore),

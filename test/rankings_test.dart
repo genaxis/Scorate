@@ -59,7 +59,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tap(find.byTooltip('Топы'));
+      await tap(find.byKey(const ValueKey('navigation-6')));
       await tap(find.text('Мой тир-лист'));
       final tile = find
           .ancestor(
@@ -118,7 +118,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(files, null));
     await tester.pumpWidget(Scorate(library, Directory.systemTemp));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Топы'));
+    await tester.tap(find.byKey(const ValueKey('navigation-6')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Тестовый экспорт'));
     await tester.pumpAndSettle();

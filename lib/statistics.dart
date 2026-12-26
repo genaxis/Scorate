@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
+import 'share_card.dart';
 import 'preferences.dart';
 
 enum _StatsView { library, activity, recap }
@@ -556,6 +557,23 @@ class _StatisticsPageState extends State<StatisticsPage> {
                 },
           icon: const Icon(Icons.copy_outlined),
           label: Text(t('Скопировать итоги', 'Copy recap')),
+        ),
+      ),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: OutlinedButton.icon(
+          onPressed: events.isEmpty
+              ? null
+              : () => saveShareCard(
+                  context,
+                  title: title,
+                  subtitle: yearly
+                      ? t('Итоги года', 'Year in review')
+                      : t('Итоги месяца', 'Month in review'),
+                  metrics: lines,
+                ),
+          icon: const Icon(Icons.download_outlined),
+          label: Text(t('Сохранить итоги в PNG', 'Save recap as PNG')),
         ),
       ),
     ]);
