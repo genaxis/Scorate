@@ -16,6 +16,7 @@ class LibraryCard extends StatefulWidget {
     required this.onOpen,
     required this.onEdit,
     required this.onToggleFavorite,
+    required this.onRate,
     this.selected = false,
     this.onSelected,
   });
@@ -27,7 +28,7 @@ class LibraryCard extends StatefulWidget {
   final bool row;
   final bool selected;
   final ValueChanged<bool>? onSelected;
-  final VoidCallback onOpen, onEdit, onToggleFavorite;
+  final VoidCallback onOpen, onEdit, onToggleFavorite, onRate;
 
   @override
   State<LibraryCard> createState() => _LibraryCardState();
@@ -103,39 +104,48 @@ class _LibraryCardState extends State<LibraryCard> {
     );
   }
 
-  Widget rating(double score, {required bool onCover}) {
-    final color = prefs.score(context, score, onCover: onCover);
+  Widget rating({required bool onCover}) {
+    final score = item.score;
+    final color = score == null
+        ? (onCover ? Colors.white70 : context.muted)
+        : prefs.score(context, score, onCover: onCover);
     final darkBadge = color.computeLuminance() > .17;
     return Tooltip(
-      message: context.tr('Личная оценка', 'Personal rating'),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: onCover
-              ? darkBadge
-                    ? const Color(0xf2212325)
-                    : const Color(0xfff8f6f0)
-              : color.withValues(alpha: .12),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Text(
-            score.toStringAsFixed(1),
-            style: TextStyle(
-              color: color,
-              fontSize: 15,
-              height: 1.15,
-              fontWeight: FontWeight.w700,
-            ),
+      message: score == null
+          ? context.tr('Поставить оценку', 'Give a rating')
+          : context.tr('Личная оценка', 'Personal rating'),
+      child: TextButton(
+        onPressed: widget.onRate,
+        style: ButtonStyle(
+          backgroundColor: WidgetStatePropertyAll(
+            onCover
+                ? (darkBadge
+                      ? const Color(0xf2212325)
+                      : const Color(0xfff8f6f0))
+                : color.withValues(alpha: .12),
           ),
+          foregroundColor: enabledColour(color),
+          minimumSize: const WidgetStatePropertyAll(Size(34, 30)),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 7),
+          ),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
+        child: score == null
+            ? const Icon(Icons.star_border, size: 17)
+            : Text(
+                score.toStringAsFixed(1),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
       ),
     );
   }
 
   Widget cover(ColorScheme scheme) {
     final image = widget.image;
-    final score = item.score;
     final placeholder = ColoredBox(
       color: scheme.surfaceContainerHighest,
       child: Center(
@@ -189,13 +199,12 @@ class _LibraryCardState extends State<LibraryCard> {
             curve: Curves.easeOut,
             child: art,
           ),
-          if (score != null)
-            Positioned(
-              top: 8,
-              left: prefs.ratingOnRight ? null : 8,
-              right: prefs.ratingOnRight ? 8 : null,
-              child: rating(score, onCover: true),
-            ),
+          Positioned(
+            top: 8,
+            left: prefs.ratingOnRight ? null : 8,
+            right: prefs.ratingOnRight ? 8 : null,
+            child: rating(onCover: true),
+          ),
           Positioned(
             top: 8,
             left: prefs.ratingOnRight ? 8 : null,
@@ -204,7 +213,8 @@ class _LibraryCardState extends State<LibraryCard> {
           ),
           if (widget.onSelected != null)
             Positioned(bottom: 8, left: 8, child: selectionBox()),
-          Positioned(bottom: 8, right: 8, child: editButton(onCover: true)),
+          if (widget.onSelected != null)
+            Positioned(bottom: 8, right: 8, child: editButton(onCover: true)),
           if (item.total > 0)
             Positioned(left: 0, right: 0, bottom: 0, child: progressBar()),
         ],
@@ -305,7 +315,6 @@ class _LibraryCardState extends State<LibraryCard> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final row = widget.row;
-    final score = item.score;
     final caption = SizedBox(
       height: LibraryCard.captionHeight,
       child: Padding(
@@ -320,9 +329,9 @@ class _LibraryCardState extends State<LibraryCard> {
               ),
             Expanded(child: details(theme)),
             if (row && prefs.ratingOnRight) heart(onCover: false),
-            if (row && score != null) rating(score, onCover: false),
+            if (row) rating(onCover: false),
             if (row && !prefs.ratingOnRight) heart(onCover: false),
-            if (row) editButton(onCover: false),
+            if (row && widget.onSelected != null) editButton(onCover: false),
           ],
         ),
       ),

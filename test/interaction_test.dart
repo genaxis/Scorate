@@ -17,6 +17,83 @@ import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 void main() {
   configureStorage();
+  testWidgets('Recommendations open from Home and a time limit filters plans', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final library = Library(sqlite3.openInMemory());
+    addTearDown(library.db.dispose);
+    library.save(
+      Entry(title: 'Короткий фильм', genres: 'Комедия', minutes: 25),
+    );
+    library.save(
+      Entry(title: 'Длинный фильм', genres: 'Комедия', minutes: 140),
+    );
+    library.save(
+      Entry(title: 'Оценённый фильм', genres: 'Comedy', score: 9, status: 2),
+    );
+    await tester.pumpWidget(Scorate(library, Directory.systemTemp));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.byTooltip('Главная'));
+    await tap(find.text('Что выбрать сегодня?'));
+    expect(find.text('Короткий фильм'), findsOneWidget);
+    expect(find.text('Длинный фильм'), findsOneWidget);
+    await tap(find.byType(DropdownButton<int>).last);
+    await tap(find.text('До 30 мин').last);
+    expect(find.text('Длинный фильм'), findsNothing);
+    await tap(find.text('Предложить вариант'));
+    await tap(find.text('Короткий фильм'));
+    expect(find.text('Похожие произведения'), findsOneWidget);
+    expect(find.text('Оценённый фильм'), findsOneWidget);
+  });
+
+  testWidgets('Cover rating changes in browse mode and keeps rating history', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final library = Library(sqlite3.openInMemory());
+    addTearDown(library.db.dispose);
+    final item = Entry(
+      title: 'Оценка на обложке',
+      category: 2,
+      notes: 'Личные заметки',
+    );
+    library.save(item);
+    await tester.pumpWidget(Scorate(library, Directory.systemTemp));
+    await tester.pumpAndSettle();
+    Future<void> tap(Finder finder) async {
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('Ещё'));
+    await tap(find.text('Мультфильмы'));
+    expect(find.text('Ещё'), findsNothing);
+    expect(find.byTooltip('Редактировать запись'), findsNothing);
+    await tap(find.byTooltip('Поставить оценку'));
+    await tester.enterText(find.byType(TextFormField), '8,75');
+    await tester.pumpAndSettle();
+    await tap(find.text('Сохранить'));
+    expect(library.find(item.id)?.score, 8.8);
+    expect(library.find(item.id)?.notes, item.notes);
+    expect(find.byTooltip('Редактировать запись'), findsNothing);
+
+    await tap(find.byTooltip('Личная оценка'));
+    expect(find.text('8.8'), findsWidgets);
+    await tap(find.text('Снять оценку'));
+    expect(library.find(item.id)?.score, isNull);
+    expect(library.history(item.id).map((row) => row['score']), [null, 8.8]);
+  });
+
   testWidgets(
     'Library tools save and apply a filter, create a smart collection and restore trash',
     (tester) async {
@@ -110,6 +187,9 @@ void main() {
         await tap(button);
       }
 
+      expect(find.byTooltip('Редактировать запись'), findsNothing);
+      await tap(find.text('Редактирование'));
+      expect(find.byTooltip('Редактировать запись'), findsOneWidget);
       await openProgress();
       await tap(find.byTooltip('Прибавить 1'));
       await tap(find.text('Применить'));
@@ -160,6 +240,8 @@ void main() {
         total: 0,
       ));
 
+      await tap(find.text('Просмотр'));
+      expect(find.byTooltip('Редактировать запись'), findsNothing);
       await tap(find.text('Мой сериал'));
       expect(find.text('Дневник'), findsOneWidget);
       expect(find.textContaining('Начало:'), findsOneWidget);

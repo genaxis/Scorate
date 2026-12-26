@@ -59,6 +59,9 @@ bool mergeEntries(
     data['tags'] = tags.values.join(', ');
     data['favorite'] = kept.favorite || removed.favorite;
     data['score'] = kept.score ?? removed.score;
+    if (kept.minutes == 0 && removed.minutes > 0) {
+      data['minutes'] = removed.minutes;
+    }
     final now = DateTime.now().toUtc().microsecondsSinceEpoch;
     db.execute(
       '''UPDATE entries SET data=?, updated=max(?,updated+1),

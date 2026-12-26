@@ -39,7 +39,8 @@ class _EditorState extends State<Editor> {
       year = item.year,
       notes = item.notes,
       tags = item.tags,
-      score = item.score?.toStringAsFixed(1) ?? '';
+      score = item.score?.toStringAsFixed(1) ?? '',
+      minutes = item.minutes == 0 ? '' : '${item.minutes}';
   late Tracking tracking = item.tracking;
   Tracking get currentTracking => (
     status: status,
@@ -347,6 +348,7 @@ class _EditorState extends State<Editor> {
   void submit() {
     void fail(String s) => setState(() => error = s);
     final rating = number(score);
+    final duration = minutes.trim().isEmpty ? 0 : int.tryParse(minutes.trim());
     bool valid(double? n) => n != null && n >= 0 && n <= 10;
     if (title.trim().isEmpty) {
       return fail(context.tr('Введите название', 'Enter a title'));
@@ -361,6 +363,14 @@ class _EditorState extends State<Editor> {
         context.tr(
           'Оценка должна быть от 0 до 10',
           'Rating must be between 0 and 10',
+        ),
+      );
+    }
+    if (duration == null || duration < 0 || duration > 10080) {
+      return fail(
+        context.tr(
+          'Укажите длительность в минутах',
+          'Enter a duration in minutes',
         ),
       );
     }
@@ -407,6 +417,7 @@ class _EditorState extends State<Editor> {
           notes: notes.trim(),
           tags: tags.trim(),
           score: rating == null ? null : (rating * 10).round() / 10,
+          minutes: duration,
           progress: value.progress,
           total: value.total,
           season: value.season,
@@ -676,6 +687,11 @@ class _EditorState extends State<Editor> {
                 Text(
                   context.tr('О произведении', 'About'),
                   style: Theme.of(context).textTheme.titleMedium,
+                ),
+                field(
+                  context.tr('Длительность, мин', 'Duration, min'),
+                  minutes,
+                  (value) => minutes = value,
                 ),
                 field(context.tr('Жанры', 'Genres'), genres, (v) => genres = v),
                 field(

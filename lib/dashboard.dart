@@ -17,6 +17,7 @@ class Dashboard extends StatefulWidget {
     required this.onOpen,
     required this.onDiscover,
     required this.onContinue,
+    required this.onRecommend,
   });
 
   final List<Entry> items;
@@ -24,7 +25,7 @@ class Dashboard extends StatefulWidget {
   final Preferences prefs;
   final Uint8List? Function(String) cover;
   final ValueChanged<Entry> onOpen;
-  final VoidCallback onDiscover, onContinue;
+  final VoidCallback onDiscover, onContinue, onRecommend;
 
   @override
   State<Dashboard> createState() => _DashboardState();
@@ -308,11 +309,22 @@ class _DashboardState extends State<Dashboard> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 24),
       children: [
-        Text(
-          t('Главная', 'Home'),
-          style: theme.textTheme.headlineMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              t('Главная', 'Home'),
+              style: theme.textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            TextButton.icon(
+              onPressed: widget.onRecommend,
+              icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+              label: Text(t('Что выбрать сегодня?', 'What to pick today?')),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         if (items.isEmpty)

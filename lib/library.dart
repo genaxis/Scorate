@@ -74,6 +74,7 @@ class Entry {
     this.progress = 0,
     this.total = 0,
     this.season = 0,
+    this.minutes = 0,
     this.favorite = false,
     this.criteria = const {},
     this.updated = 0,
@@ -93,7 +94,14 @@ class Entry {
       .map((s) => s.trim().toLowerCase())
       .where((s) => s.isNotEmpty)
       .toSet();
-  final int category, status, progress, total, season, updated, created;
+  final int category,
+      status,
+      progress,
+      total,
+      season,
+      minutes,
+      updated,
+      created;
   final bool favorite;
   final double? score;
   bool get inProgress => status == 1 || status == 5;
@@ -124,6 +132,7 @@ class Entry {
     'progress': progress,
     'total': total,
     if (season != 0) 'season': season,
+    if (minutes != 0) 'minutes': minutes,
     'favorite': favorite,
     'criteria': criteria,
   };
@@ -147,6 +156,7 @@ class Entry {
       progress: m['progress'],
       total: m['total'],
       season: m['season'] ?? 0,
+      minutes: m['minutes'] ?? 0,
       favorite: m['favorite'],
       criteria: (m['criteria'] as Map<String, dynamic>).map(
         (k, v) => MapEntry(k, List<double>.from(v)),
@@ -340,11 +350,7 @@ class Library {
           ? null
           : jsonDecode(old['data']) as Map<String, dynamic>;
       if (previous?['score'] != item.score) {
-        db.execute('INSERT INTO history VALUES(?,?,?)', [
-          item.id,
-          now,
-          item.score,
-        ]);
+        _recordScore(item.id, now, item.score);
       }
       db.execute(
         '''INSERT INTO entries(id,updated,created,data,cover) VALUES(?,?,?,?,?)
@@ -353,6 +359,49 @@ class Library {
         [item.id, now, now, jsonEncode(item.fields), image, clear ? 1 : 0],
       );
       _recordTracking(item.id, now, item.category, previous, item.tracking);
+      db.execute('COMMIT');
+      return true;
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  void _recordScore(String id, int changed, double? score) =>
+      db.execute('INSERT INTO history VALUES(?,?,?)', [id, changed, score]);
+
+  bool setScore(String id, double? expected, double? score) {
+    if (score != null && (!score.isFinite || score < 0 || score > 10)) {
+      throw ArgumentError('Invalid score');
+    }
+    final value = score == null ? null : (score * 10).round() / 10;
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      final row = db.select(
+        'SELECT data,updated FROM entries WHERE id=? AND deleted=0',
+        [id],
+      ).firstOrNull;
+      if (row == null) {
+        db.execute('COMMIT');
+        return false;
+      }
+      final fields = jsonDecode(row['data']) as Map<String, dynamic>;
+      if (fields['score'] != expected) {
+        db.execute('COMMIT');
+        return false;
+      }
+      if (value != expected) {
+        final last = row['updated'] as int;
+        final now = DateTime.now().toUtc().microsecondsSinceEpoch;
+        final changed = now > last ? now : last + 1;
+        fields['score'] = value;
+        db.execute('UPDATE entries SET data=?,updated=? WHERE id=?', [
+          jsonEncode(fields),
+          changed,
+          id,
+        ]);
+        _recordScore(id, changed, value);
+      }
       db.execute('COMMIT');
       return true;
     } catch (_) {

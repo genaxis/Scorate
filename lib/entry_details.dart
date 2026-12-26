@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart' show ResultSet;
 import 'library.dart';
 import 'preferences.dart';
 import 'progress.dart';
+import 'recommendations.dart';
 
 class EntryDetails extends StatefulWidget {
   const EntryDetails({
@@ -14,12 +15,16 @@ class EntryDetails extends StatefulWidget {
     required this.library,
     required this.prefs,
     required this.onEdit,
+    required this.related,
+    required this.onOpenRelated,
   });
 
   final String id;
   final Library library;
   final Preferences prefs;
   final Future<void> Function(Entry) onEdit;
+  final List<Entry> Function(Entry) related;
+  final ValueChanged<Entry> onOpenRelated;
 
   @override
   State<EntryDetails> createState() => _EntryDetailsState();
@@ -55,6 +60,8 @@ class _EntryDetailsState extends State<EntryDetails> {
     final score = item.score;
     final calculated = item.calculated;
     final history = widget.library.history(item.id);
+    final similar = widget.related(item);
+    final minutes = durationMinutes(item);
 
     Widget section(String title, Widget content) => Padding(
       padding: const EdgeInsets.only(top: 18),
@@ -163,6 +170,8 @@ class _EntryDetailsState extends State<EntryDetails> {
                                         [
                                           context.types[item.category],
                                           if (item.year.isNotEmpty) item.year,
+                                          if (minutes != null)
+                                            '$minutes ${t('мин', 'min')}',
                                         ].join(' · '),
                                         style: TextStyle(
                                           color: scheme.onSurfaceVariant,
@@ -274,6 +283,23 @@ class _EntryDetailsState extends State<EntryDetails> {
                     section(
                       t('История личной оценки', 'Rating history'),
                       RatingHistory(history, widget.prefs),
+                    ),
+                  if (similar.isNotEmpty)
+                    section(
+                      t('Похожие произведения', 'Similar entries'),
+                      Column(
+                        children: [
+                          for (final other in similar)
+                            ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(other.title),
+                              subtitle: Text(context.types[other.category]),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => widget.onOpenRelated(other),
+                            ),
+                        ],
+                      ),
                     ),
                 ],
               ),

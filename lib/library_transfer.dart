@@ -197,6 +197,8 @@ void _validateContent(Database db) {
           item.status < 0 ||
           item.status >= statuses.length ||
           item.season < 0 ||
+          item.minutes < 0 ||
+          item.minutes > 10080 ||
           (item.season > 0 && !tracksSeasons(item.category)) ||
           (item.score != null &&
               (!item.score!.isFinite || item.score! < 0 || item.score! > 10)) ||
@@ -446,6 +448,7 @@ Future<void> _csvExport(Database db, File file) async {
       'created_at',
       'updated_at',
       'season',
+      'duration_minutes',
     ]);
     for (final item in _exportEntries(db)) {
       row([
@@ -468,6 +471,7 @@ Future<void> _csvExport(Database db, File file) async {
         _date(item.created),
         _date(item.updated),
         item.season == 0 ? null : item.season,
+        item.minutes == 0 ? null : item.minutes,
       ]);
     }
     await writer.flush();

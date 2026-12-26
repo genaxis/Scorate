@@ -26,10 +26,11 @@ import 'library_data_actions.dart';
 import 'library_filters.dart';
 import 'library_management.dart';
 import 'library_tools.dart';
+import 'recommendations.dart';
 
 export 'library_filters.dart' show Filters;
 
-enum _LibraryTool { filters, smart, duplicates, trash }
+enum _LibraryTool { filters, smart, duplicates, trash, recommend }
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -85,10 +86,10 @@ ThemeData design(Brightness brightness, {Color? accent}) {
   final overlay = WidgetStateProperty.resolveWith<Color?>((states) {
     if (states.contains(WidgetState.disabled)) return null;
     if (states.contains(WidgetState.pressed)) {
-      return scheme.onSurface.withValues(alpha: .09);
+      return scheme.onSurface.withValues(alpha: .15);
     }
     if (states.contains(WidgetState.hovered)) {
-      return scheme.onSurface.withValues(alpha: .025);
+      return scheme.onSurface.withValues(alpha: .085);
     }
     if (states.contains(WidgetState.focused)) {
       return scheme.primary.withValues(alpha: .13);
@@ -117,7 +118,7 @@ ThemeData design(Brightness brightness, {Color? accent}) {
     scaffoldBackgroundColor: base,
     fontFamily: 'Segoe UI',
     fontFamilyFallback: const ['Segoe UI'],
-    hoverColor: Colors.transparent,
+    hoverColor: scheme.onSurface.withValues(alpha: .085),
     focusColor: scheme.primary.withValues(alpha: .13),
     splashFactory: NoSplash.splashFactory,
     dialogTheme: DialogThemeData(
@@ -399,10 +400,98 @@ class _HomeState extends State<Home> {
   Future<void> showEntry(Entry item) => Navigator.push<void>(
     context,
     MaterialPageRoute(
-      builder: (_) =>
-          EntryDetails(id: item.id, library: db, prefs: prefs, onEdit: edit),
+      builder: (_) => EntryDetails(
+        id: item.id,
+        library: db,
+        prefs: prefs,
+        onEdit: edit,
+        related: (entry) => similarEntries(entry, items),
+        onOpenRelated: showEntry,
+      ),
     ),
   );
+
+  Future<void> recommend() => Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => RecommendationsPage(() => items, showEntry),
+    ),
+  );
+
+  Future<void> rate(Entry item) async {
+    final t = context.tr;
+    var input = item.score?.toStringAsFixed(1) ?? '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) {
+          final value = double.tryParse(input.trim().replaceAll(',', '.'));
+          final valid =
+              input.trim().isEmpty ||
+              (value != null && value.isFinite && value >= 0 && value <= 10);
+          void submit() {
+            if (valid) Navigator.pop(context, value?.toString() ?? '');
+          }
+
+          return AlertDialog(
+            title: Text(t('Изменить оценку', 'Change rating')),
+            content: SizedBox(
+              width: 330,
+              child: TextFormField(
+                autofocus: true,
+                initialValue: input,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: InputDecoration(
+                  labelText: t('Оценка / 10', 'Rating / 10'),
+                  errorText: valid
+                      ? null
+                      : t(
+                          'Введите число от 0 до 10',
+                          'Enter a number from 0 to 10',
+                        ),
+                  helperText: item.title,
+                ),
+                onChanged: (text) => update(() => input = text),
+                onFieldSubmitted: (_) => submit(),
+              ),
+            ),
+            actions: [
+              if (item.score != null)
+                TextButton(
+                  onPressed: () => Navigator.pop(context, ''),
+                  child: Text(t('Снять оценку', 'Remove rating')),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(t('Отмена', 'Cancel')),
+              ),
+              FilledButton(
+                onPressed: valid ? submit : null,
+                child: Text(t('Сохранить', 'Save')),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (!mounted || result == null) return;
+    try {
+      final saved = db.setScore(item.id, item.score, double.tryParse(result));
+      reload();
+      if (!saved) {
+        notify(
+          t(
+            'Оценка уже изменилась. Откройте её снова.',
+            'The rating changed. Open it again.',
+          ),
+        );
+      }
+    } catch (_) {
+      notify(t('Не удалось сохранить оценку', 'Could not save rating'));
+    }
+  }
 
   Future<bool> remove(List<Entry> entries) async {
     final t = context.tr;
@@ -644,6 +733,8 @@ class _HomeState extends State<Home> {
         }
       case _LibraryTool.trash:
         await showTrash(context, db, reload);
+      case _LibraryTool.recommend:
+        await recommend();
     }
   }
 
@@ -947,37 +1038,18 @@ class _HomeState extends State<Home> {
       spacing: 4,
       children: [
         for (final i in primary) tab(i),
-        PopupMenuButton<int>(
+        ControlMenu<int>(
           tooltip: t('Все категории', 'All categories'),
-          initialValue: category,
+          selected: category,
+          label: primary.contains(category)
+              ? t('Ещё', 'More')
+              : context.types[category],
+          active: !primary.contains(category),
           onSelected: choose,
-          itemBuilder: (_) => [
-            for (int i = -1; i < categories.length; i++)
-              PopupMenuItem(
-                value: i,
-                child: Text(i < 0 ? t('Все', 'All') : context.types[i]),
-              ),
+          options: [
+            for (var i = 0; i < categories.length; i++)
+              if (!primary.contains(i)) (i, context.types[i]),
           ],
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  primary.contains(category)
-                      ? t('Ещё', 'More')
-                      : context.types[category],
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: primary.contains(category)
-                        ? context.muted
-                        : context.accent,
-                  ),
-                ),
-                const Icon(Icons.arrow_drop_down, size: 18),
-              ],
-            ),
-          ),
         ),
       ],
     );
@@ -1000,6 +1072,7 @@ class _HomeState extends State<Home> {
           })
         : null,
     onOpen: () => showEntry(item),
+    onRate: () => rate(item),
     onEdit: () => edit(item),
     onToggleFavorite: () {
       db.toggleFavorite(item.id);
@@ -1100,61 +1173,43 @@ class _HomeState extends State<Home> {
                 '${t("Фильтры", "Filters")}${filters.active ? " (${active.length})" : ""}',
               ),
             ),
-            PopupMenuButton<_LibraryTool>(
+            ControlMenu<_LibraryTool>(
               tooltip: t('Инструменты библиотеки', 'Library tools'),
               onSelected: useLibraryTool,
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: _LibraryTool.filters,
-                  child: Text(t('Сохранённые фильтры', 'Saved filters')),
+              options: [
+                (
+                  _LibraryTool.filters,
+                  t('Сохранённые фильтры', 'Saved filters'),
                 ),
-                PopupMenuItem(
-                  value: _LibraryTool.smart,
-                  child: Text(
-                    t('Автоматические подборки', 'Smart collections'),
-                  ),
+                (
+                  _LibraryTool.smart,
+                  t('Автоматические подборки', 'Smart collections'),
                 ),
-                PopupMenuItem(
-                  value: _LibraryTool.duplicates,
-                  child: Text(t('Найти дубликаты', 'Find duplicates')),
+                (
+                  _LibraryTool.duplicates,
+                  t('Найти дубликаты', 'Find duplicates'),
                 ),
-                PopupMenuItem(
-                  value: _LibraryTool.trash,
-                  child: Text(t('Корзина', 'Trash')),
+                (_LibraryTool.trash, t('Корзина', 'Trash')),
+                (
+                  _LibraryTool.recommend,
+                  t('Что выбрать сегодня?', 'What to pick today?'),
                 ),
               ],
             ),
-            PopupMenuButton<int>(
+            ControlMenu<int>(
               tooltip: t('Сортировка', 'Sort'),
-              initialValue: filters.sort,
+              selected: filters.sort,
+              icon: Icons.sort,
+              label: narrow && filters.sort == 0
+                  ? t('Недавние', 'Recent')
+                  : choices[filters.sort],
               onSelected: (v) {
                 resetScroll();
                 setState(() => filters.sort = v);
               },
-              itemBuilder: (_) => [
-                for (int i = 0; i < choices.length; i++)
-                  PopupMenuItem(value: i, child: Text(choices[i])),
+              options: [
+                for (int i = 0; i < choices.length; i++) (i, choices[i]),
               ],
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 10,
-                  horizontal: 6,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.sort, size: 18),
-                    const SizedBox(width: 8),
-                    Text(
-                      narrow && filters.sort == 0
-                          ? t('Недавние', 'Recent')
-                          : choices[filters.sort],
-                      style: TextStyle(color: context.muted),
-                    ),
-                    const Icon(Icons.arrow_drop_down, size: 18),
-                  ],
-                ),
-              ),
             ),
             if (!rowOnly)
               IconButton(
@@ -1462,6 +1517,7 @@ class _HomeState extends State<Home> {
                       onOpen: showEntry,
                       onDiscover: () => navigate(1),
                       onContinue: openContinuing,
+                      onRecommend: recommend,
                     ),
                     collectionsPage => CollectionsPage(
                       collections,

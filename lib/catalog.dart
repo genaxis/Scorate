@@ -445,7 +445,7 @@ Future<Hit> _details(Hit h, String lang, {bool strict = false}) async {
 class HitRow extends StatelessWidget {
   final Hit hit;
   final VoidCallback select;
-  final bool existing, compact, selected;
+  final bool existing, compact, selected, showCategory;
   const HitRow(
     this.hit,
     this.select, {
@@ -453,6 +453,7 @@ class HitRow extends StatelessWidget {
     this.existing = false,
     this.selected = false,
     this.compact = false,
+    this.showCategory = true,
   });
   @override
   Widget build(BuildContext context) {
@@ -461,7 +462,11 @@ class HitRow extends StatelessWidget {
       color: Theme.of(context).colorScheme.surfaceContainerHighest,
       child: Center(child: Icon(Icons.image_outlined, color: context.muted)),
     );
-    final subtitle = join([hit.year, context.types[hit.category], hit.detail]);
+    final subtitle = join([
+      hit.year,
+      if (showCategory) context.types[hit.category],
+      hit.detail,
+    ]);
     return InkWell(
       onTap: select,
       child: Padding(
@@ -494,16 +499,18 @@ class HitRow extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      color: context.muted,
-                      fontSize: compact ? 12 : 14,
+                  if (subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        color: context.muted,
+                        fontSize: compact ? 12 : 14,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  ],
                 ],
               ),
             ),
@@ -735,13 +742,14 @@ class _CatalogState extends State<Catalog> {
             ),
           ],
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          child: Text(
-            '${t("Поиск", "Search")} · ${sources[type]}     /     ${hits == null ? t("Подборка офлайн", "Offline picks") : t("Найдено", "Results")}  ${data.length}',
-            style: TextStyle(color: context.muted),
+        if (!busy && !failed)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 14),
+            child: Text(
+              '${hits == null ? t("Подборка офлайн", "Offline picks") : t("Найдено", "Results")}: ${data.length}',
+              style: TextStyle(color: context.muted),
+            ),
           ),
-        ),
         if (busy)
           const LinearProgressIndicator()
         else if (failed)
@@ -774,6 +782,7 @@ class _CatalogState extends State<Catalog> {
                     existing == null ? h : null,
                   ),
                   existing: existing != null,
+                  showCategory: false,
                 );
               },
             ),
