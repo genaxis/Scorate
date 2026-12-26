@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart' show ResultSet;
 
 import 'library.dart';
 import 'preferences.dart';
+import 'progress.dart';
 
 class EntryDetails extends StatefulWidget {
   const EntryDetails({
@@ -13,12 +14,14 @@ class EntryDetails extends StatefulWidget {
     required this.library,
     required this.prefs,
     required this.onEdit,
+    required this.onTrackingChanged,
   });
 
   final String id;
   final Library library;
   final Preferences prefs;
   final Future<void> Function(Entry) onEdit;
+  final VoidCallback onTrackingChanged;
 
   @override
   State<EntryDetails> createState() => _EntryDetailsState();
@@ -29,6 +32,10 @@ class _EntryDetailsState extends State<EntryDetails> {
 
   Future<void> edit(Entry item) async {
     await widget.onEdit(item);
+    refresh();
+  }
+
+  void refresh() {
     if (!mounted) return;
     final updated = widget.library.find(widget.id);
     if (updated == null) {
@@ -185,18 +192,43 @@ class _EntryDetailsState extends State<EntryDetails> {
                                             ),
                                         ],
                                       ),
-                                      if (item.total > 0) ...[
+                                      if (item.total > 0 ||
+                                          item.progress > 0 ||
+                                          item.season > 0)
                                         Text(
-                                          '${t("Прогресс", "Progress")}: ${item.progress}/${item.total}',
+                                          progressLabel(
+                                            context,
+                                            item.category,
+                                            item.tracking,
+                                          ),
                                         ),
+                                      if (item.total > 0)
                                         LinearProgressIndicator(
                                           value: (item.progress / item.total)
                                               .clamp(0, 1),
                                         ),
-                                      ] else if (item.progress > 0)
-                                        Text(
-                                          '${t("Прогресс", "Progress")}: ${item.progress}',
+                                      TextButton.icon(
+                                        onPressed: () async {
+                                          if (await editProgress(
+                                                context,
+                                                widget.library,
+                                                item,
+                                              ) &&
+                                              mounted) {
+                                            widget.onTrackingChanged();
+                                            refresh();
+                                          }
+                                        },
+                                        icon: const Icon(
+                                          Icons.timelapse_outlined,
                                         ),
+                                        label: Text(
+                                          t(
+                                            'Обновить прогресс',
+                                            'Update progress',
+                                          ),
+                                        ),
+                                      ),
                                       Wrap(
                                         spacing: 24,
                                         runSpacing: 8,
@@ -227,6 +259,10 @@ class _EntryDetailsState extends State<EntryDetails> {
                         ),
                       ],
                     ),
+                  ),
+                  section(
+                    t('Дневник', 'Diary'),
+                    EntryDiary(widget.library.diary(item.id)),
                   ),
                   if (item.description.isNotEmpty)
                     section(

@@ -17,6 +17,88 @@ import 'package:sqlite3/sqlite3.dart' show sqlite3;
 
 void main() {
   configureStorage();
+  testWidgets(
+    'Quick tracking saves episodes and records a repeat independently',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final library = Library(sqlite3.openInMemory());
+      addTearDown(library.db.dispose);
+      final item = Entry(
+        title: 'Мой сериал',
+        category: 1,
+        status: 1,
+        season: 2,
+        progress: 1,
+        total: 2,
+        score: 9,
+        notes: 'Заметка',
+      );
+      library.save(item);
+      await tester.pumpWidget(Scorate(library, Directory.systemTemp));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byTooltip('Обновить прогресс'));
+      await tap(find.byTooltip('Прибавить 1'));
+      await tap(find.text('Сохранить'));
+      expect(library.find(item.id)?.progress, 2);
+      expect(library.find(item.id)?.status, 1);
+      final beforeCompletion = library.find(item.id)!;
+
+      await tap(find.byTooltip('Обновить прогресс'));
+      await tap(find.text('В процессе').last);
+      await tap(find.text('Завершено').last);
+      await tap(find.text('Сохранить'));
+      expect(library.find(item.id)?.status, 2);
+      expect(
+        library.updateTracking(beforeCompletion, beforeCompletion.tracking),
+        isFalse,
+      );
+
+      await tap(find.byTooltip('Обновить прогресс'));
+      await tap(find.text('Начать повторно с нуля'));
+      await tap(find.text('Отмена'));
+      expect(library.diary(item.id), hasLength(3));
+      await tap(find.byTooltip('Обновить прогресс'));
+      await tap(find.text('Начать повторно с нуля'));
+      await tap(find.text('Сохранить'));
+      expect(library.find(item.id)?.tracking, (
+        status: 5,
+        season: 1,
+        progress: 0,
+        total: 0,
+      ));
+      expect(library.find(item.id)?.notes, 'Заметка');
+      expect(library.history(item.id), hasLength(1));
+      expect(library.diary(item.id).map((event) => event.tracking.status), [
+        1,
+        1,
+        2,
+        5,
+      ]);
+
+      await tap(find.byTooltip('Обновить прогресс'));
+      await tap(find.text('Следующий сезон'));
+      await tap(find.text('Сохранить'));
+      expect(library.find(item.id)?.tracking, (
+        status: 5,
+        season: 2,
+        progress: 0,
+        total: 0,
+      ));
+
+      await tap(find.text('Мой сериал'));
+      expect(find.text('Дневник'), findsOneWidget);
+      expect(find.textContaining('Начало:'), findsOneWidget);
+      expect(find.textContaining('Завершение:'), findsNothing);
+    },
+  );
+
   testWidgets('Undo countdown expires even under cursor and supports undo', (
     tester,
   ) async {
@@ -600,16 +682,26 @@ void main() {
 
       await tester.tap(find.byTooltip('Настройки'));
       await tester.pumpAndSettle();
-      final settingsScroll = find.descendant(
-        of: find.byType(Settings),
-        matching: find.byType(Scrollable),
-      ).first;
+      final settingsScroll = find
+          .descendant(
+            of: find.byType(Settings),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       final favourites = find.widgetWithText(SwitchListTile, 'Избранное');
-      await tester.scrollUntilVisible(favourites, 150, scrollable: settingsScroll);
+      await tester.scrollUntilVisible(
+        favourites,
+        150,
+        scrollable: settingsScroll,
+      );
       await tester.tap(favourites);
       await tester.pumpAndSettle();
       final planned = find.widgetWithText(SwitchListTile, 'В планах');
-      await tester.scrollUntilVisible(planned, -120, scrollable: settingsScroll);
+      await tester.scrollUntilVisible(
+        planned,
+        -120,
+        scrollable: settingsScroll,
+      );
       await tester.pumpAndSettle();
       await tester.tap(planned);
       await tester.pumpAndSettle();

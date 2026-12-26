@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
-import 'package:sqlite3/open.dart';
 import 'dart:typed_data';
 
+import 'package:sqlite3/open.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
@@ -43,6 +43,20 @@ const statuses = [
   'Повторно',
 ];
 
+bool tracksSeasons(int category) =>
+    category == 1 || category == 3 || category == 4 || category == 6;
+
+typedef Tracking = ({int status, int season, int progress, int total});
+
+bool validTracking(int category, Tracking value) =>
+    value.status >= 0 &&
+    value.status < statuses.length &&
+    value.season >= 0 &&
+    (value.season == 0 || tracksSeasons(category)) &&
+    value.progress >= 0 &&
+    value.total >= 0 &&
+    (value.total == 0 || value.progress <= value.total);
+
 class Entry {
   Entry({
     String? id,
@@ -59,6 +73,7 @@ class Entry {
     this.tags = '',
     this.progress = 0,
     this.total = 0,
+    this.season = 0,
     this.favorite = false,
     this.criteria = const {},
     this.updated = 0,
@@ -78,10 +93,12 @@ class Entry {
       .map((s) => s.trim().toLowerCase())
       .where((s) => s.isNotEmpty)
       .toSet();
-  final int category, status, progress, total, updated, created;
+  final int category, status, progress, total, season, updated, created;
   final bool favorite;
   final double? score;
   bool get inProgress => status == 1 || status == 5;
+  Tracking get tracking =>
+      (status: status, season: season, progress: progress, total: total);
   final Map<String, List<double>> criteria;
   double? get calculated {
     double sum = 0, weight = 0;
@@ -106,6 +123,7 @@ class Entry {
     'tags': tags,
     'progress': progress,
     'total': total,
+    if (season != 0) 'season': season,
     'favorite': favorite,
     'criteria': criteria,
   };
@@ -128,12 +146,38 @@ class Entry {
       tags: m['tags'],
       progress: m['progress'],
       total: m['total'],
+      season: m['season'] ?? 0,
       favorite: m['favorite'],
       criteria: (m['criteria'] as Map<String, dynamic>).map(
         (k, v) => MapEntry(k, List<double>.from(v)),
       ),
     );
   }
+}
+
+class DiaryEvent {
+  const DiaryEvent(
+    this.time,
+    this.category,
+    this.previousStatus,
+    this.tracking,
+  );
+
+  final DateTime time;
+  final int category, previousStatus;
+  final Tracking tracking;
+
+  factory DiaryEvent.read(Row row) => DiaryEvent(
+    DateTime.fromMicrosecondsSinceEpoch(row['changed']),
+    row['category'],
+    row['previous_status'],
+    (
+      status: row['status'],
+      season: row['season'],
+      progress: row['progress'],
+      total: row['total'],
+    ),
+  );
 }
 
 enum ActivityKind { added, rated, progress, completed }
@@ -180,6 +224,14 @@ class Library {
       db.execute(
         'CREATE INDEX IF NOT EXISTS entry_activity_date ON entry_activity(changed)',
       );
+      db.execute('''CREATE TABLE IF NOT EXISTS entry_diary(
+        entry_id TEXT NOT NULL, changed INTEGER NOT NULL,
+        category INTEGER NOT NULL, previous_status INTEGER NOT NULL,
+        status INTEGER NOT NULL, season INTEGER NOT NULL,
+        progress INTEGER NOT NULL, total INTEGER NOT NULL)''');
+      db.execute(
+        'CREATE INDEX IF NOT EXISTS entry_diary_date ON entry_diary(entry_id,changed)',
+      );
       db.execute(
         'CREATE INDEX IF NOT EXISTS entries_created_date ON entries(created) WHERE deleted=0',
       );
@@ -211,6 +263,13 @@ class Library {
     'SELECT changed,score FROM history WHERE id=? ORDER BY changed DESC',
     [id],
   );
+  List<DiaryEvent> diary(String id) => db
+      .select(
+        'SELECT * FROM entry_diary WHERE entry_id=? ORDER BY changed,rowid',
+        [id],
+      )
+      .map(DiaryEvent.read)
+      .toList();
   Map<String, int> ratingDates() => {
     for (final row in db.select(
       '''SELECT h.id,max(h.changed) AS rated FROM history h
@@ -250,13 +309,17 @@ class Library {
   }
 
   void save(Entry item, {Uint8List? image, bool clear = false}) {
-    final now = DateTime.now().toUtc().microsecondsSinceEpoch;
     db.execute('BEGIN IMMEDIATE');
     try {
-      final old = db.select('SELECT data FROM entries WHERE id=?', [item.id]);
-      final previous = old.isEmpty
+      final old = db.select('SELECT data,updated FROM entries WHERE id=?', [
+        item.id,
+      ]).firstOrNull;
+      final timestamp = DateTime.now().toUtc().microsecondsSinceEpoch;
+      final last = old?['updated'] as int? ?? 0;
+      final now = timestamp > last ? timestamp : last + 1;
+      final previous = old == null
           ? null
-          : jsonDecode(old.first['data']) as Map<String, dynamic>;
+          : jsonDecode(old['data']) as Map<String, dynamic>;
       if (previous?['score'] != item.score) {
         db.execute('INSERT INTO history VALUES(?,?,?)', [
           item.id,
@@ -270,24 +333,94 @@ class Library {
         cover=CASE WHEN ? THEN NULL ELSE coalesce(excluded.cover,entries.cover) END''',
         [item.id, now, now, jsonEncode(item.fields), image, clear ? 1 : 0],
       );
-      if (item.progress != (previous?['progress'] ?? 0)) {
-        db.execute('INSERT INTO entry_activity VALUES(?,?,?)', [
-          item.id,
-          now,
-          ActivityKind.progress.name,
-        ]);
-      }
-      if (item.status == 2 && previous?['status'] != 2) {
-        db.execute('INSERT INTO entry_activity VALUES(?,?,?)', [
-          item.id,
-          now,
-          ActivityKind.completed.name,
-        ]);
-      }
+      _recordTracking(item.id, now, item.category, previous, item.tracking);
       db.execute('COMMIT');
     } catch (_) {
       db.execute('ROLLBACK');
       rethrow;
+    }
+  }
+
+  bool updateTracking(Entry original, Tracking value) {
+    if (!validTracking(original.category, value)) {
+      throw ArgumentError('Invalid progress or status');
+    }
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      final row = db.select(
+        'SELECT updated,data FROM entries WHERE id=? AND deleted=0',
+        [original.id],
+      ).firstOrNull;
+      final current = row != null && row['updated'] == original.updated;
+      if (current && value != original.tracking) {
+        final previous = jsonDecode(row['data']) as Map<String, dynamic>;
+        final now = DateTime.now().toUtc().microsecondsSinceEpoch;
+        final changed = now > original.updated ? now : original.updated + 1;
+        db.execute('UPDATE entries SET data=?,updated=? WHERE id=?', [
+          jsonEncode({
+            ...previous,
+            'status': value.status,
+            'season': value.season,
+            'progress': value.progress,
+            'total': value.total,
+          }),
+          changed,
+          original.id,
+        ]);
+        _recordTracking(
+          original.id,
+          changed,
+          original.category,
+          previous,
+          value,
+        );
+      }
+      db.execute('COMMIT');
+      return current;
+    } catch (_) {
+      db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  void _recordTracking(
+    String id,
+    int now,
+    int category,
+    Map<String, dynamic>? previous,
+    Tracking value,
+  ) {
+    final oldStatus = previous?['status'] ?? 0;
+    final progressChanged =
+        value.progress != (previous?['progress'] ?? 0) ||
+        value.season != (previous?['season'] ?? 0);
+    if (progressChanged) {
+      db.execute('INSERT INTO entry_activity VALUES(?,?,?)', [
+        id,
+        now,
+        ActivityKind.progress.name,
+      ]);
+    }
+    if (value.status == 2 && oldStatus != 2) {
+      db.execute('INSERT INTO entry_activity VALUES(?,?,?)', [
+        id,
+        now,
+        ActivityKind.completed.name,
+      ]);
+    }
+    if (progressChanged ||
+        value.status != oldStatus ||
+        value.total != (previous?['total'] ?? 0)) {
+      db.execute('INSERT INTO entry_diary VALUES(?,?,?,?,?,?,?,?)', [
+        id,
+        now,
+        category,
+        oldStatus,
+        value.status,
+        value.season,
+        value.progress,
+        value.total,
+      ]);
     }
   }
 
@@ -342,7 +475,7 @@ class Library {
       throw ArgumentError('Unexpected metadata field');
     }
     db.execute(
-      'UPDATE entries SET data=?,cover=coalesce(?,cover),updated=? WHERE id=? AND updated=? AND deleted=0',
+      'UPDATE entries SET data=?,cover=coalesce(?,cover),updated=max(?,updated+1) WHERE id=? AND updated=? AND deleted=0',
       [
         jsonEncode({...original.fields, ...patch}),
         image,
@@ -357,7 +490,7 @@ class Library {
   // Retry only the missing image without rewriting already imported fields.
   bool completeCover(String id, int version, Uint8List bytes) {
     db.execute(
-      'UPDATE entries SET cover=?,updated=? WHERE id=? AND updated=? AND deleted=0',
+      'UPDATE entries SET cover=?,updated=max(?,updated+1) WHERE id=? AND updated=? AND deleted=0',
       [bytes, DateTime.now().toUtc().microsecondsSinceEpoch, id, version],
     );
     return db.updatedRows == 1;

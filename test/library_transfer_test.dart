@@ -34,7 +34,14 @@ void main() {
   test(
     'Full backup restores covers, history, settings and rankings with a recovery copy',
     () async {
-      final first = Entry(title: 'Оригинал', score: 9);
+      final first = Entry(
+        title: 'Оригинал',
+        score: 9,
+        category: 1,
+        status: 1,
+        season: 2,
+        progress: 3,
+      );
       final second = Entry(title: 'Продолжение', score: 8);
       final cover = Uint8List.fromList([1, 2, 3]);
       library.save(first, image: cover);
@@ -79,6 +86,8 @@ void main() {
       expect(library.find(first.id)?.title, 'Оригинал');
       expect(library.cover(first.id), cover);
       expect(library.history(first.id).single['score'], 9);
+      expect(library.find(first.id)?.tracking, first.tracking);
+      expect(library.diary(first.id).single.tracking, first.tracking);
       expect(groups.cover(group), cover);
       expect(groups.members(group), [first.id, second.id]);
       expect(rankings.board(tier)?.pool, [first.id]);
@@ -138,6 +147,8 @@ void main() {
       await prepared.discard();
       expect(library.find(item.id)?.title, item.title);
       expect(library.find(item.id)?.created, 100);
+      expect(library.find(item.id)?.season, 0);
+      expect(library.diary(item.id), isEmpty);
       expect(library.find(current.id), isNull);
     },
   );
@@ -149,6 +160,9 @@ void main() {
         title: '=SUM(1,2)',
         notes: 'Первая строка\n"Вторая"',
         score: 8,
+        category: 1,
+        season: 2,
+        progress: 4,
       );
       final deleted = Entry(title: 'Скрытая запись');
       library.save(saved);
@@ -165,6 +179,7 @@ void main() {
       expect(entries.single['title'], saved.title);
       expect(entries.single['notes'], saved.notes);
       expect(entries.single['ratingHistory'].single['score'], 8);
+      expect(entries.single['diary'].single['season'], 2);
       final bytes = csv.readAsBytesSync();
       expect(bytes.take(3), [239, 187, 191]);
       final text = utf8.decode(bytes);

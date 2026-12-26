@@ -18,6 +18,7 @@ class LibraryCard extends StatefulWidget {
     required this.onToggleFavorite,
     this.selected = false,
     this.onSelected,
+    this.onProgress,
   });
 
   static const captionHeight = 104.0;
@@ -28,6 +29,7 @@ class LibraryCard extends StatefulWidget {
   final bool selected;
   final ValueChanged<bool>? onSelected;
   final VoidCallback onOpen, onEdit, onToggleFavorite;
+  final VoidCallback? onProgress;
 
   @override
   State<LibraryCard> createState() => _LibraryCardState();
@@ -78,6 +80,21 @@ class _LibraryCardState extends State<LibraryCard> {
           visualDensity: VisualDensity.compact,
         ),
       ),
+    ),
+  );
+
+  Widget progressButton({required bool onCover}) => IconButton(
+    tooltip: context.tr('Обновить прогресс', 'Update progress'),
+    icon: const Icon(Icons.timelapse_outlined),
+    onPressed: widget.onProgress,
+    style: ButtonStyle(
+      backgroundColor: onCover
+          ? const WidgetStatePropertyAll(Color(0xe0212325))
+          : null,
+      foregroundColor: enabledColour(onCover ? Colors.white : context.muted),
+      minimumSize: const WidgetStatePropertyAll(Size.square(34)),
+      padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     ),
   );
 
@@ -213,6 +230,12 @@ class _LibraryCardState extends State<LibraryCard> {
             Positioned(bottom: 8, left: 8, child: selectionBox()),
           if (canQuickEdit)
             Positioned(bottom: 8, right: 8, child: editButton(onCover: true)),
+          if (widget.onProgress != null)
+            Positioned(
+              bottom: 8,
+              right: 8,
+              child: progressButton(onCover: true),
+            ),
           if (item.total > 0)
             Positioned(left: 0, right: 0, bottom: 0, child: progressBar()),
         ],
@@ -243,10 +266,9 @@ class _LibraryCardState extends State<LibraryCard> {
     final calculated = item.calculated;
     final metadata = [
       if (prefs.showYear && item.year.isNotEmpty) item.year,
-      if (item.total > 0)
-        '${item.progress}/${item.total}'
-      else if (item.progress > 0)
-        '${item.progress}',
+      if (item.season > 0) '${context.tr('Сезон', 'Season')} ${item.season}',
+      if (item.total > 0 || item.progress > 0)
+        item.total > 0 ? '${item.progress}/${item.total}' : '${item.progress}',
     ];
     final tags = item.tags.isNotEmpty ? item.tags : item.genres;
     final secondary = TextStyle(color: scheme.onSurfaceVariant, fontSize: 12);
@@ -328,6 +350,8 @@ class _LibraryCardState extends State<LibraryCard> {
                 child: SizedBox(width: 48, height: 70, child: cover(scheme)),
               ),
             Expanded(child: details(theme)),
+            if (row && widget.onProgress != null)
+              progressButton(onCover: false),
             if (row && prefs.ratingOnRight) heart(onCover: false),
             if (row && score != null) rating(score, onCover: false),
             if (row && !prefs.ratingOnRight) heart(onCover: false),

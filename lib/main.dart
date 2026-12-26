@@ -18,6 +18,7 @@ import 'appearance.dart';
 import 'rankings_page.dart';
 import 'rankings_store.dart';
 import 'preferences.dart';
+import 'progress.dart';
 import 'catalog.dart';
 import 'batch.dart';
 import 'library.dart';
@@ -433,8 +434,13 @@ class _HomeState extends State<Home> {
   Future<void> showEntry(Entry item) => Navigator.push<void>(
     context,
     MaterialPageRoute(
-      builder: (_) =>
-          EntryDetails(id: item.id, library: db, prefs: prefs, onEdit: edit),
+      builder: (_) => EntryDetails(
+        id: item.id,
+        library: db,
+        prefs: prefs,
+        onEdit: edit,
+        onTrackingChanged: reload,
+      ),
     ),
   );
 
@@ -920,6 +926,11 @@ class _HomeState extends State<Home> {
         : null,
     onOpen: () => showEntry(item),
     onEdit: () => edit(item),
+    onProgress: editingLibrary
+        ? null
+        : () async {
+            if (await editProgress(context, db, item) && mounted) reload();
+          },
     onToggleFavorite: () {
       db.toggleFavorite(item.id);
       reload();

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
 import 'preferences.dart';
+import 'progress.dart';
 
 class Dashboard extends StatefulWidget {
   const Dashboard({
@@ -203,10 +204,9 @@ class _DashboardState extends State<Dashboard> {
             'Здесь будут записи в процессе и на повторе.',
             'Entries in progress or being revisited will appear here.',
           ),
-          detail: (item) => item.total > 0
-              ? '${t("Прогресс", "Progress")}: ${item.progress} / ${item.total}'
-              : item.progress > 0
-              ? '${t("Прогресс", "Progress")}: ${item.progress}'
+          detail: (item) =>
+              item.total > 0 || item.progress > 0 || item.season > 0
+              ? progressLabel(context, item.category, item.tracking)
               : null,
           openAll: widget.onContinue,
         ),

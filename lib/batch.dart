@@ -213,7 +213,8 @@ class BatchRun {
             patch.containsKey('description'))) {
       patch['source'] = data.source;
     }
-    final version = DateTime.now().toUtc().microsecondsSinceEpoch;
+    final now = DateTime.now().toUtc().microsecondsSinceEpoch;
+    final version = now > entry.updated ? now : entry.updated + 1;
     if (!library.updateMetadata(entry, patch, bytes, version: version)) {
       return Outcome.conflict;
     }

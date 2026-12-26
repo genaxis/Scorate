@@ -1,13 +1,14 @@
 import 'dart:async';
-import 'catalog.dart';
-
-import 'package:material_ui/material_ui.dart';
 import 'dart:typed_data';
 
+import 'package:material_ui/material_ui.dart';
+
+import 'catalog.dart';
 import 'library.dart';
 import 'local_cover.dart';
 import 'appearance.dart';
 import 'preferences.dart';
+import 'progress.dart';
 import 'entry_details.dart' show RatingHistory;
 
 class Editor extends StatefulWidget {
@@ -40,7 +41,8 @@ class _EditorState extends State<Editor> {
       tags = item.tags,
       score = item.score?.toStringAsFixed(1) ?? '',
       progress = '${item.progress}',
-      total = item.total == 0 ? '' : '${item.total}';
+      total = item.total == 0 ? '' : '${item.total}',
+      season = item.season == 0 ? '' : '${item.season}';
   late final criteria = item.criteria.entries
       .map((e) => [e.key, e.value.first.toString(), e.value.last.toString()])
       .toList();
@@ -360,11 +362,22 @@ class _EditorState extends State<Editor> {
         ),
       );
     }
-    if (p == null || t == null || p < 0 || t < 0 || (t > 0 && p > t)) {
+    final s = tracksSeasons(category) && season.trim().isNotEmpty
+        ? int.tryParse(season.trim())
+        : 0;
+    if (p == null ||
+        t == null ||
+        s == null ||
+        !validTracking(category, (
+          status: status,
+          season: s,
+          progress: p,
+          total: t,
+        ))) {
       return fail(
         context.tr(
-          'Проверьте прогресс и общее количество',
-          'Check progress and total',
+          'Проверьте сезон, прогресс и общее количество',
+          'Check the season, progress and total',
         ),
       );
     }
@@ -404,6 +417,7 @@ class _EditorState extends State<Editor> {
           score: rating == null ? null : (rating * 10).round() / 10,
           progress: p,
           total: t,
+          season: s,
           favorite: favorite,
           criteria: values,
         ),
@@ -463,13 +477,7 @@ class _EditorState extends State<Editor> {
   );
   @override
   Widget build(BuildContext context) {
-    final unit = switch (category) {
-      1 || 3 || 4 || 6 => context.tr('Серии', 'Episodes'),
-      9 => context.tr('Страницы', 'Pages'),
-      10 || 11 || 12 || 13 => context.tr('Главы', 'Chapters'),
-      7 => context.tr('Часы', 'Hours'),
-      _ => context.tr('Прогресс', 'Progress'),
-    };
+    final unit = progressUnit(context, category);
     return AlertDialog(
       insetPadding: const EdgeInsets.all(14),
       title: Row(
@@ -640,6 +648,12 @@ class _EditorState extends State<Editor> {
                     ),
                   ],
                 ),
+                if (tracksSeasons(category))
+                  field(
+                    context.tr('Сезон (необязательно)', 'Season (optional)'),
+                    season,
+                    (v) => season = v,
+                  ),
                 Row(
                   spacing: 10,
                   children: [

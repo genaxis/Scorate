@@ -60,6 +60,16 @@ const _tables = {
   'history': ['id', 'changed', 'score'],
   'preferences': ['name', 'value'],
   'entry_activity': ['entry_id', 'changed', 'kind'],
+  'entry_diary': [
+    'entry_id',
+    'changed',
+    'category',
+    'previous_status',
+    'status',
+    'season',
+    'progress',
+    'total',
+  ],
   'collection_groups': [
     'id',
     'name',
@@ -161,7 +171,8 @@ Map<String, List<String>> _sourceTables(
 void _copyRows(Database db, Map<String, List<String>> tables) {
   for (final table in tables.entries) {
     final columns = table.value.join(',');
-    final order = table.key == 'history' || table.key == 'entry_activity'
+    final order =
+        const ['history', 'entry_activity', 'entry_diary'].contains(table.key)
         ? ' ORDER BY rowid'
         : '';
     db.execute(
@@ -184,6 +195,8 @@ void _validateContent(Database db) {
           item.category >= categories.length ||
           item.status < 0 ||
           item.status >= statuses.length ||
+          item.season < 0 ||
+          (item.season > 0 && !tracksSeasons(item.category)) ||
           (item.score != null &&
               (!item.score!.isFinite || item.score! < 0 || item.score! > 10)) ||
           item.criteria.values.any((pair) => pair.length != 2)) {
@@ -203,6 +216,23 @@ void _validateContent(Database db) {
       WHERE typeof(changed)!='integer' OR kind NOT IN ('progress','completed') LIMIT 1''',
       ).isNotEmpty) {
     throw const FormatException('Invalid history in backup.');
+  }
+  if (db
+      .select(
+        '''SELECT 1 FROM entry_diary
+       WHERE typeof(changed) != 'integer' OR abs(CAST(changed AS REAL)) > 8640000000000000000
+         OR typeof(category) != 'integer' OR category NOT BETWEEN 0 AND ?
+         OR typeof(previous_status) != 'integer' OR previous_status NOT BETWEEN 0 AND ?
+         OR typeof(status) != 'integer' OR status NOT BETWEEN 0 AND ?
+         OR typeof(season) != 'integer' OR season < 0
+         OR (season > 0 AND category NOT IN (1,3,4,6))
+         OR typeof(progress) != 'integer' OR progress < 0
+         OR typeof(total) != 'integer' OR total < 0 OR (total > 0 AND progress > total)
+       LIMIT 1''',
+        [categories.length - 1, statuses.length - 1, statuses.length - 1],
+      )
+      .isNotEmpty) {
+    throw const FormatException('Invalid diary in backup.');
   }
   final preferences = {
     for (final row in db.select('SELECT name,value FROM preferences'))
@@ -295,9 +325,8 @@ Future<void> _export(
   LibraryExport format,
 ) async {
   _protectLiveFile(live, destination);
-  final workspace = File(
-    destination,
-  ).absolute.parent.createTempSync('.scorate-export-');
+  final workspace = File(destination).absolute.parent
+      .createTempSync('.scorate-export-');
   final staged = File('${workspace.path}/export');
   try {
     if (format == LibraryExport.sqlite) {
@@ -345,6 +374,21 @@ String _jsonExport(Database db) {
       'score': row['score'],
     });
   }
+  final diary = <String, List<Map<String, Object?>>>{};
+  for (final row in db.select(
+    '''SELECT d.* FROM entry_diary d JOIN entries e ON e.id=d.entry_id
+       WHERE e.deleted=0 ORDER BY d.changed,d.rowid''',
+  )) {
+    diary.putIfAbsent(row['entry_id'] as String, () => []).add({
+      'date': _date(row['changed'] as int),
+      'category': row['category'],
+      'previousStatus': row['previous_status'],
+      'status': row['status'],
+      'season': row['season'],
+      'progress': row['progress'],
+      'total': row['total'],
+    });
+  }
   return const JsonEncoder.withIndent('  ').convert({
     'format': 'scorate-library',
     'version': 1,
@@ -357,6 +401,7 @@ String _jsonExport(Database db) {
           'updatedAt': _date(item.updated),
           ...item.fields,
           'ratingHistory': history[item.id] ?? const [],
+          'diary': diary[item.id] ?? const [],
         },
     ],
   });
@@ -397,6 +442,7 @@ Future<void> _csvExport(Database db, File file) async {
       'source',
       'created_at',
       'updated_at',
+      'season',
     ]);
     for (final item in _exportEntries(db)) {
       row([
@@ -418,6 +464,7 @@ Future<void> _csvExport(Database db, File file) async {
         item.source,
         _date(item.created),
         _date(item.updated),
+        item.season == 0 ? null : item.season,
       ]);
     }
     await writer.flush();
