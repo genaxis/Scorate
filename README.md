@@ -1,5 +1,9 @@
 # Scorate 0.22.0 · Windows x64
 
+[Download Scorate for Windows x64](https://github.com/genaxis/Scorate/releases/latest/download/Scorate-Windows-x64.zip)
+
+Extract the complete ZIP, then double-click `Scorate.exe`. Keep `data` and `flutter_windows.dll` beside the executable. No Flutter SDK is required. Microsoft Visual C++ Redistributable x64 may be required on a new Windows installation.
+
 Распакуйте ZIP целиком и запустите Scorate.exe. Папка data и flutter_windows.dll должны оставаться рядом с EXE. Для другого компьютера может понадобиться Microsoft Visual C++ Redistributable x64. Перед обновлением закройте Scorate. Существующая база читается автоматически.
 
 ## Главная
