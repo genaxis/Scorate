@@ -2,13 +2,26 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
+import 'appearance.dart';
+import 'diary_page.dart';
 import 'share_card.dart';
 import 'preferences.dart';
 
-enum _StatsView { library, activity, recap }
+part 'period_comparison.dart';
+
+enum _StatsView { library, activity, recap, compare }
 
 class StatisticsPage extends StatefulWidget {
-  const StatisticsPage(this.library, this.items, this.prefs, {super.key});
+  const StatisticsPage(
+    this.library,
+    this.items,
+    this.prefs, {
+    super.key,
+    required this.onOpen,
+    required this.onCollect,
+  });
+  final Future<void> Function(Entry) onOpen;
+  final Future<void> Function(List<String>) onCollect;
   final Library library;
   final List<Entry> items;
   final Preferences prefs;
@@ -22,6 +35,13 @@ class _StatisticsPageState extends State<StatisticsPage> {
   bool yearly = false;
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   int? selectedDay;
+  final comparisons = <bool, (DateTime, DateTime)>{};
+
+  void updateComparison(bool annual, (DateTime, DateTime) pair) => setState(() {
+    yearly = annual;
+    selectedDay = null;
+    comparisons[annual] = pair;
+  });
 
   ColorScheme get scheme => Theme.of(context).colorScheme;
   DateTime get start => yearly ? DateTime(month.year) : month;
@@ -51,36 +71,282 @@ class _StatisticsPageState extends State<StatisticsPage> {
     ActivityKind.completed => context.tr('Завершено', 'Completed'),
   };
 
-  Widget heading(String title) =>
-      Text(title, style: Theme.of(context).textTheme.titleLarge);
+  Future<void> openDiary(DateTime from, DateTime until, String label) {
+    return Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (route) => StatefulBuilder(
+          builder: (context, refresh) => Scaffold(
+            appBar: AppBar(
+              title: Text('${context.tr('Дневник', 'Diary')} · $label'),
+            ),
+            body: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: DiaryPage(
+                widget.library,
+                widget.items,
+                (entry) async {
+                  await widget.onOpen(entry);
+                  if (context.mounted && mounted) refresh(() {});
+                },
+                start: from,
+                end: until,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
-  Widget panel(String title, List<Widget> children) => Container(
-    margin: const EdgeInsets.only(bottom: 12),
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: scheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(6),
-      border: Border.all(color: scheme.outlineVariant),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 8,
-      children: [heading(title), ...children],
+  Widget diaryButton(
+    DateTime from,
+    DateTime until,
+    String label, {
+    VoidCallback? onReturn,
+  }) => TextButton.icon(
+    icon: const Icon(Icons.menu_book_outlined),
+    label: Text(context.tr('Открыть дневник', 'Open diary')),
+    onPressed: () async {
+      await openDiary(from, until, label);
+      if (mounted) onReturn?.call();
+    },
+  );
+
+  void results(
+    String title, {
+    bool Function(Entry)? matches,
+    ActivityKind? kind,
+    DateTime? from,
+    DateTime? until,
+    String? periodLabel,
+  }) {
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StatefulBuilder(
+          builder: (context, refresh) {
+            final t = context.tr;
+            final dates = MaterialLocalizations.of(context);
+            final latest = <String, LibraryActivity>{};
+            final counts = <String, int>{};
+            final List<Entry> rows;
+            if (from != null && until != null) {
+              final all = {for (final entry in widget.items) entry.id: entry};
+              // Read the same events as the recap, newest first. Historical
+              // ratings and completions can differ from an entry's current state.
+              for (final event
+                  in widget.library.activity(from, until).reversed) {
+                if (kind != null && event.kind != kind) continue;
+                latest.putIfAbsent(event.entryId, () => event);
+                counts[event.entryId] = (counts[event.entryId] ?? 0) + 1;
+              }
+              rows = [for (final id in latest.keys) ?all[id]];
+            } else {
+              rows = matches == null
+                  ? widget.items
+                  : widget.items.where(matches).toList();
+            }
+            return Scaffold(
+              appBar: AppBar(title: Text(title)),
+              body: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 920),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          [
+                            ?periodLabel,
+                            t(
+                              'Произведений: ${rows.length}',
+                              'Entries: ${rows.length}',
+                            ),
+                          ].join(' · '),
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            TextButton.icon(
+                              onPressed: rows.isEmpty
+                                  ? null
+                                  : () => widget.onCollect(
+                                      rows.map((e) => e.id).toList(),
+                                    ),
+                              icon: const Icon(Icons.playlist_add),
+                              label: Text(
+                                t('Добавить в подборку', 'Add to collection'),
+                              ),
+                            ),
+                            if (from != null &&
+                                until != null &&
+                                periodLabel != null)
+                              diaryButton(
+                                from,
+                                until,
+                                periodLabel,
+                                onReturn: () {
+                                  if (context.mounted) refresh(() {});
+                                },
+                              ),
+                          ],
+                        ),
+                        const Divider(height: 1),
+                        Expanded(
+                          child: rows.isEmpty
+                              ? Center(
+                                  child: Text(t('Нет записей', 'No entries')),
+                                )
+                              : ListView.builder(
+                                  itemCount: rows.length,
+                                  itemBuilder: (_, index) {
+                                    final entry = rows[index];
+                                    final event = latest[entry.id];
+                                    final count = counts[entry.id] ?? 0;
+                                    final rating = event == null
+                                        ? entry.score
+                                        : event.score;
+                                    return ListTile(
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            vertical: 4,
+                                            horizontal: 6,
+                                          ),
+                                      title: Text(
+                                        entry.title,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(
+                                        [
+                                          context.types[entry.category],
+                                          if (entry.year.isNotEmpty) entry.year,
+                                          if (event == null)
+                                            context.states[entry.status]
+                                          else ...[
+                                            dates.formatShortDate(event.time),
+                                            if (kind == ActivityKind.progress)
+                                              '${kindLabel(event.kind)}: $count'
+                                            else if (kind == null)
+                                              t(
+                                                'Действий: $count',
+                                                'Actions: $count',
+                                              ),
+                                          ],
+                                        ].join(' · '),
+                                      ),
+                                      trailing: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          if (rating != null &&
+                                              (event == null ||
+                                                  kind == ActivityKind.rated))
+                                            Text(
+                                              rating.toStringAsFixed(1),
+                                              style: TextStyle(
+                                                color: widget.prefs.score(
+                                                  context,
+                                                  rating,
+                                                ),
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          const Icon(Icons.chevron_right),
+                                        ],
+                                      ),
+                                      onTap: () async {
+                                        await widget.onOpen(entry);
+                                        if (context.mounted && mounted) {
+                                          refresh(() {});
+                                        }
+                                      },
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget link(Widget child, VoidCallback? onTap) {
+    if (onTap == null) return child;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  Widget panel(
+    IconData icon,
+    String title,
+    List<Widget> children, {
+    bool highlight = false,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: SectionCard(
+      icon: icon,
+      title: title,
+      highlight: highlight,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: children,
+      ),
     ),
   );
 
-  Widget metric(String name, String value, {Color? color}) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(
-        value,
-        style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-          color: color,
-          fontWeight: FontWeight.w700,
+  Widget metric(
+    String name,
+    String value, {
+    Color? color,
+    VoidCallback? onTap,
+  }) => link(
+    Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          value,
+          style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+            color: color,
+            fontWeight: FontWeight.w700,
+          ),
         ),
-      ),
-      Text(name, style: TextStyle(color: context.muted)),
-    ],
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                name,
+                style: TextStyle(
+                  color: onTap == null ? context.muted : scheme.primary,
+                ),
+              ),
+            ),
+            if (onTap != null)
+              Icon(Icons.chevron_right, size: 16, color: scheme.primary),
+          ],
+        ),
+      ],
+    ),
+    onTap,
   );
 
   Widget bar(
@@ -89,35 +355,49 @@ class _StatisticsPageState extends State<StatisticsPage> {
     int total, {
     Color? color,
     String? suffix,
+    VoidCallback? onTap,
   }) {
-    return LayoutBuilder(
-      builder: (context, layout) => Row(
-        spacing: 8,
-        children: [
-          SizedBox(
-            width: (layout.maxWidth * .42).clamp(0, 205),
-            child: Tooltip(
-              message: title,
-              child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+    return link(
+      LayoutBuilder(
+        builder: (context, layout) => Row(
+          spacing: 8,
+          children: [
+            SizedBox(
+              width: (layout.maxWidth * .42).clamp(0, 205),
+              child: Tooltip(
+                message: title,
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
-          ),
-          Expanded(
-            child: LinearProgressIndicator(
-              value: total == 0 ? 0 : count / total,
-              minHeight: 7,
-              borderRadius: BorderRadius.circular(4),
-              backgroundColor: scheme.surfaceContainerHighest,
-              color: color ?? scheme.primary,
-              semanticsLabel: title,
-              semanticsValue: '$count',
+            Expanded(
+              child: LinearProgressIndicator(
+                value: total == 0 ? 0 : count / total,
+                minHeight: 7,
+                borderRadius: BorderRadius.circular(4),
+                backgroundColor: scheme.surfaceContainerHighest,
+                color: color ?? scheme.primary,
+                semanticsLabel: title,
+                semanticsValue: '$count',
+              ),
             ),
-          ),
-          Text(
-            suffix == null ? '$count' : '$count · $suffix',
-            textAlign: TextAlign.end,
-          ),
-        ],
+            Text(
+              suffix == null ? '$count' : '$count · $suffix',
+              textAlign: TextAlign.end,
+            ),
+            if (onTap != null)
+              Icon(
+                Icons.chevron_right,
+                size: 16,
+                color: count == 0 ? Colors.transparent : scheme.primary,
+              ),
+          ],
+        ),
       ),
+      count == 0 ? null : onTap,
     );
   }
 
@@ -169,8 +449,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
   List<Widget> ranking(
     Iterable<Entry> entries,
     Iterable<String> Function(Entry) names,
-    String empty,
-  ) {
+    String empty, {
+    bool favouritesOnly = false,
+  }) {
     final counts = <String, (String, int)>{};
     var total = 0;
     for (final entry in entries) {
@@ -190,7 +471,22 @@ class _StatisticsPageState extends State<StatisticsPage> {
       });
     return rows.isEmpty
         ? [Text(empty, style: TextStyle(color: context.muted))]
-        : [for (final row in rows.take(8)) bar(row.$1, row.$2, total)];
+        : [
+            for (final row in rows.take(8))
+              bar(
+                row.$1,
+                row.$2,
+                total,
+                onTap: () => results(
+                  row.$1,
+                  matches: (entry) =>
+                      (!favouritesOnly || entry.favorite) &&
+                      names(entry).any(
+                        (name) => name.toLowerCase() == row.$1.toLowerCase(),
+                      ),
+                ),
+              ),
+          ];
   }
 
   List<Widget> libraryCharts() {
@@ -214,43 +510,76 @@ class _StatisticsPageState extends State<StatisticsPage> {
         ? null
         : scores.reduce((a, b) => a + b) / scores.length;
     final favourites = items.where((entry) => entry.favorite);
+    final rated = t('Оценено', 'Rated');
+    final completed = t('Завершено', 'Completed');
+    final all = t('Всего записей', 'Total entries');
+    void showRated() => results(rated, matches: (e) => e.score != null);
     return [
-      panel(t('Библиотека сейчас', 'Library overview'), [
-        Wrap(
-          spacing: 20,
-          runSpacing: 8,
-          children: [
-            metric(t('Всего записей', 'Total entries'), '${items.length}'),
-            metric(t('Оценено', 'Rated'), '${scores.length}'),
-            metric(t('Завершено', 'Completed'), '${states[2]}'),
-            metric(
-              t('Средняя оценка', 'Average rating'),
-              average?.toStringAsFixed(1) ?? '—',
-              color: average == null ? null : prefs.score(context, average),
-            ),
-          ],
-        ),
-      ]),
+      panel(
+        Icons.library_books_outlined,
+        t('Библиотека сейчас', 'Library overview'),
+        [
+          Wrap(
+            spacing: 20,
+            runSpacing: 8,
+            children: [
+              metric(
+                all,
+                '${items.length}',
+                onTap: items.isEmpty ? null : () => results(all),
+              ),
+              metric(
+                rated,
+                '${scores.length}',
+                onTap: scores.isEmpty ? null : showRated,
+              ),
+              metric(
+                completed,
+                '${states[2]}',
+                onTap: states[2] == 0
+                    ? null
+                    : () => results(completed, matches: (e) => e.status == 2),
+              ),
+              metric(
+                t('Средняя оценка', 'Average rating'),
+                average?.toStringAsFixed(1) ?? '—',
+                color: average == null ? null : prefs.score(context, average),
+                onTap: average == null ? null : showRated,
+              ),
+            ],
+          ),
+        ],
+        highlight: true,
+      ),
       if (items.isEmpty)
-        panel(t('Пока нет данных', 'No library data yet'), [
+        panel(Icons.info_outline, t('Пока нет данных', 'No library data yet'), [
           Text(
             t(
-              'Добавь записи, чтобы увидеть статистику библиотеки.',
+              'Добавьте записи, чтобы увидеть статистику библиотеки.',
               'Add entries to see your library statistics.',
             ),
           ),
         ])
       else ...[
-        panel(t('Распределение оценок', 'Rating distribution'), [
-          for (int i = 0; i < counts.length; i++)
-            bar(
-              prefs.ratingLabel(i),
-              counts[i],
-              scores.length,
-              color: prefs.shade(context, i),
-            ),
-        ]),
-        panel(t('Категории', 'Categories'), [
+        panel(
+          Icons.star_outline,
+          t('Распределение оценок', 'Rating distribution'),
+          [
+            for (int i = 0; i < counts.length; i++)
+              bar(
+                prefs.ratingLabel(i),
+                counts[i],
+                scores.length,
+                color: prefs.shade(context, i),
+                onTap: () => results(
+                  prefs.ratingLabel(i),
+                  matches: (e) =>
+                      e.score != null && prefs.ratingIndex(e.score!) == i,
+                ),
+              ),
+          ],
+        ),
+        panel(Icons.grid_view, t('Категории', 'Categories'), [
           Text(
             t(
               'Число записей · средняя личная оценка',
@@ -261,11 +590,19 @@ class _StatisticsPageState extends State<StatisticsPage> {
           for (final category in categoryRows)
             categoryBar(category.key, category.value, items.length),
         ]),
-        panel(t('Статусы', 'Statuses'), [
+        panel(Icons.donut_large, t('Статусы', 'Statuses'), [
           for (int i = 0; i < states.length; i++)
-            bar(context.states[i], states[i], items.length),
+            bar(
+              context.states[i],
+              states[i],
+              items.length,
+              color: statusColor(scheme, i),
+              onTap: () =>
+                  results(context.states[i], matches: (e) => e.status == i),
+            ),
         ]),
         panel(
+          Icons.sell_outlined,
           t('Жанры', 'Genres'),
           ranking(
             items,
@@ -274,6 +611,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
           ),
         ),
         panel(
+          Icons.favorite_outline,
           t(
             'Авторы и студии из избранного',
             'Creators and studios in favourites',
@@ -287,6 +625,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
               favourites,
               (item) => credits(item, studio: false),
               t('Нет указанных авторов.', 'No named creators.'),
+              favouritesOnly: true,
             ),
             const Divider(),
             Text(
@@ -300,6 +639,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
                 'Нет указанных студий и издателей.',
                 'No named studios or publishers.',
               ),
+              favouritesOnly: true,
             ),
           ],
         ),
@@ -315,7 +655,16 @@ class _StatisticsPageState extends State<StatisticsPage> {
     final average = scores.isEmpty
         ? '—'
         : (scores.reduce((a, b) => a + b) / scores.length).toStringAsFixed(1);
-    return bar(context.types[category], items.length, total, suffix: average);
+    return bar(
+      context.types[category],
+      items.length,
+      total,
+      suffix: average,
+      onTap: () => results(
+        context.types[category],
+        matches: (e) => e.category == category,
+      ),
+    );
   }
 
   Widget periodControls() {
@@ -377,87 +726,114 @@ class _StatisticsPageState extends State<StatisticsPage> {
       byDay.putIfAbsent(event.time.day, () => []).add(event);
     }
     final selected = byDay[selectedDay] ?? const <LibraryActivity>[];
-    return panel(context.tr('Календарь активности', 'Activity calendar'), [
-      Row(
-        children: [
-          for (int i = 0; i < 7; i++)
-            Expanded(
-              child: Center(
-                child: Text(
-                  weekdays[(first + i) % 7],
-                  style: TextStyle(color: context.muted),
+    final date = DateTime(month.year, month.month, selectedDay ?? 1);
+    final nextDay = DateTime(date.year, date.month, date.day + 1);
+    final dayLabel = local.formatFullDate(date);
+    return panel(
+      Icons.calendar_month_outlined,
+      context.tr('Календарь активности', 'Activity calendar'),
+      [
+        Row(
+          children: [
+            for (int i = 0; i < 7; i++)
+              Expanded(
+                child: Center(
+                  child: Text(
+                    weekdays[(first + i) % 7],
+                    style: TextStyle(color: context.muted),
+                  ),
                 ),
               ),
+          ],
+        ),
+        LayoutBuilder(
+          builder: (_, layout) => GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 7,
+              crossAxisSpacing: 4,
+              mainAxisSpacing: 4,
+              childAspectRatio: layout.maxWidth > 420 ? 2 : 1.15,
             ),
-        ],
-      ),
-      LayoutBuilder(
-        builder: (_, layout) => GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 7,
-            crossAxisSpacing: 4,
-            mainAxisSpacing: 4,
-            childAspectRatio: layout.maxWidth > 420 ? 2 : 1.15,
-          ),
-          itemCount: blanks + length,
-          itemBuilder: (_, index) {
-            final day = index - blanks + 1;
-            if (day < 1) return const SizedBox.shrink();
-            final count = byDay[day]?.length ?? 0;
-            final date = DateTime(month.year, month.month, day);
-            return Tooltip(
-              message:
-                  '${local.formatFullDate(date)} · ${context.tr("Действий", "Actions")}: $count',
-              child: OutlinedButton(
-                style: ButtonStyle(
-                  padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-                  minimumSize: const WidgetStatePropertyAll(Size.zero),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  backgroundColor: WidgetStatePropertyAll(
-                    count == 0
-                        ? scheme.surfaceContainer
-                        : scheme.primary.withValues(
-                            alpha: count == 1
-                                ? .13
-                                : count <= 3
-                                ? .23
-                                : .34,
-                          ),
-                  ),
-                  foregroundColor: WidgetStatePropertyAll(scheme.onSurface),
-                  side: WidgetStatePropertyAll(
-                    BorderSide(
-                      color: selectedDay == day
-                          ? scheme.primary
-                          : scheme.outlineVariant,
+            itemCount: blanks + length,
+            itemBuilder: (_, index) {
+              final day = index - blanks + 1;
+              if (day < 1) return const SizedBox.shrink();
+              final count = byDay[day]?.length ?? 0;
+              final date = DateTime(month.year, month.month, day);
+              return Tooltip(
+                message:
+                    '${local.formatFullDate(date)} · ${context.tr("Действий", "Actions")}: $count',
+                child: OutlinedButton(
+                  style: ButtonStyle(
+                    padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+                    minimumSize: const WidgetStatePropertyAll(Size.zero),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: WidgetStatePropertyAll(
+                      count == 0
+                          ? scheme.surfaceContainer
+                          : scheme.primary.withValues(
+                              alpha: count == 1
+                                  ? .13
+                                  : count <= 3
+                                  ? .23
+                                  : .34,
+                            ),
+                    ),
+                    foregroundColor: WidgetStatePropertyAll(scheme.onSurface),
+                    side: WidgetStatePropertyAll(
+                      BorderSide(
+                        color: selectedDay == day
+                            ? scheme.primary
+                            : scheme.outlineVariant,
+                      ),
                     ),
                   ),
+                  onPressed: () => setState(() => selectedDay = day),
+                  child: Text('$day'),
                 ),
-                onPressed: () => setState(() => selectedDay = day),
-                child: Text('$day'),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
-      ),
-      if (selectedDay case final day?)
+        if (selectedDay case final day?) ...[
+          Text(
+            [
+              local.formatMediumDate(DateTime(month.year, month.month, day)),
+              for (final kind in ActivityKind.values)
+                '${kindLabel(kind)}: ${selected.where((event) => event.kind == kind).length}',
+            ].join(' · '),
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              if (selected.isNotEmpty)
+                TextButton.icon(
+                  icon: const Icon(Icons.list_alt),
+                  label: Text(
+                    context.tr('Произведения за день', 'Entries for this day'),
+                  ),
+                  onPressed: () => results(
+                    context.tr('За день', 'Daily activity'),
+                    from: date,
+                    until: nextDay,
+                    periodLabel: dayLabel,
+                  ),
+                ),
+              diaryButton(date, nextDay, dayLabel),
+            ],
+          ),
+        ],
         Text(
-          [
-            local.formatMediumDate(DateTime(month.year, month.month, day)),
-            for (final kind in ActivityKind.values)
-              '${kindLabel(kind)}: ${selected.where((event) => event.kind == kind).length}',
-          ].join(' · '),
+          context.tr(
+            'Чем насыщеннее цвет, тем больше действий. Выберите день, чтобы увидеть подробности.',
+            'A stronger colour means more activity. Select a day to see the breakdown.',
+          ),
+          style: TextStyle(color: context.muted),
         ),
-      Text(
-        context.tr(
-          'Более насыщенный цвет означает больше действий. Нажми день, чтобы увидеть детали.',
-          'A stronger colour means more activity. Select a day to see the breakdown.',
-        ),
-        style: TextStyle(color: context.muted),
-      ),
-    ]);
+      ],
+    );
   }
 
   Widget yearChart(List<LibraryActivity> events) {
@@ -466,25 +842,35 @@ class _StatisticsPageState extends State<StatisticsPage> {
       counts[event.time.month - 1]++;
     }
     final busiest = counts.reduce((a, b) => a > b ? a : b);
-    return panel(context.tr('Активность по месяцам', 'Activity by month'), [
-      for (int i = 0; i < 12; i++)
-        bar(
-          MaterialLocalizations.of(
-            context,
-          ).formatMonthYear(DateTime(month.year, i + 1)),
-          counts[i],
-          busiest,
-        ),
-    ]);
+    return panel(
+      Icons.bar_chart,
+      context.tr('Активность по месяцам', 'Activity by month'),
+      [
+        for (int i = 0; i < 12; i++)
+          bar(
+            MaterialLocalizations.of(
+              context,
+            ).formatMonthYear(DateTime(month.year, i + 1)),
+            counts[i],
+            busiest,
+            onTap: () => setState(() {
+              month = DateTime(month.year, i + 1);
+              yearly = false;
+              selectedDay = null;
+              view = _StatsView.recap;
+            }),
+          ),
+      ],
+    );
   }
 
   List<Widget> activityCharts(List<LibraryActivity> events) => [
     yearly ? yearChart(events) : calendar(events),
-    panel(context.tr('Что учитывается', 'About this data'), [
+    panel(Icons.info_outline, context.tr('Что учитывается', 'About this data'), [
       Text(
         context.tr(
-          'Добавления, выставленные оценки, изменения прогресса и переходы в «Завершено». Для старых записей даты добавления приблизительные. Прогресс и завершения записываются с версии 0.13.0.',
-          'Includes additions, ratings given, progress updates and transitions to Completed. Dates for older additions are approximate. Progress and completions are recorded starting with version 0.13.0.',
+          'Добавления, выставленные оценки, изменения прогресса и переходы в «Завершено». Для старых записей даты добавления приблизительные.',
+          'Includes additions, ratings given, progress updates and transitions to Completed. Dates for older additions are approximate.',
         ),
       ),
     ]),
@@ -492,39 +878,75 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
   Widget recap(List<LibraryActivity> events) {
     final t = context.tr;
-    final unique = {for (final kind in ActivityKind.values) kind: <String>{}};
-    final ratings = <String, double>{};
-    var progressUpdates = 0;
-    for (final event in events) {
-      unique[event.kind]!.add(event.entryId);
-      if (event.score case final score?) ratings[event.entryId] = score;
-      if (event.kind == ActivityKind.progress) progressUpdates++;
-    }
-    final average = ratings.isEmpty
-        ? '—'
-        : (ratings.values.reduce((a, b) => a + b) / ratings.length)
-              .toStringAsFixed(1);
-    final lines = [
-      (kindLabel(ActivityKind.added), '${unique[ActivityKind.added]!.length}'),
-      (kindLabel(ActivityKind.rated), '${ratings.length}'),
+    final summary = _PeriodSummary(events);
+    final metrics = [
+      for (final kind in [
+        ActivityKind.added,
+        ActivityKind.rated,
+        ActivityKind.completed,
+        ActivityKind.progress,
+      ])
+        (kind, kindLabel(kind), '${summary.count(kind)}'),
       (
-        kindLabel(ActivityKind.completed),
-        '${unique[ActivityKind.completed]!.length}',
+        ActivityKind.rated,
+        t('Средняя оценка за период', 'Average rating for the period'),
+        summary.average?.toStringAsFixed(1) ?? '—',
       ),
-      (kindLabel(ActivityKind.progress), '$progressUpdates'),
-      (t('Средняя оценка за период', 'Average rating for the period'), average),
     ];
+    final lines = [for (final (_, name, value) in metrics) (name, value)];
     final title = t('Мои итоги · $period', 'My recap · $period');
-    return panel(title, [
+    return panel(Icons.insights, title, [
       Wrap(
         spacing: 20,
         runSpacing: 12,
-        children: [for (final line in lines) metric(line.$1, line.$2)],
+        children: [
+          for (final (kind, name, value) in metrics)
+            metric(
+              name,
+              value,
+              onTap: summary.count(kind) == 0
+                  ? null
+                  : () => results(
+                      name,
+                      from: start,
+                      until: end,
+                      periodLabel: period,
+                      kind: kind,
+                    ),
+            ),
+        ],
+      ),
+      Wrap(
+        spacing: 8,
+        children: [
+          TextButton.icon(
+            onPressed: events.isEmpty
+                ? null
+                : () => results(
+                    t('Все за период', 'All entries for period'),
+                    from: start,
+                    until: end,
+                    periodLabel: period,
+                  ),
+            icon: const Icon(Icons.list_alt),
+            label: Text(t('Все за период', 'All entries for period')),
+          ),
+          diaryButton(start, end, period),
+          TextButton.icon(
+            onPressed: events.isEmpty
+                ? null
+                : () => widget.onCollect(
+                    events.reversed.map((e) => e.entryId).toSet().toList(),
+                  ),
+            icon: const Icon(Icons.playlist_add),
+            label: Text(t('Все в подборку', 'Collect all')),
+          ),
+        ],
       ),
       Text(
         t(
-          'Средняя — по последней оценке каждой записи за период. Прогресс и завершения учитываются с версии 0.13.0.',
-          'The average uses the last rating of each entry within this period. Progress and completions are tracked from version 0.13.0.',
+          'Средняя — по последней оценке каждой записи за период.',
+          'The average uses the last rating of each entry within this period.',
         ),
         style: TextStyle(color: context.muted),
       ),
@@ -582,35 +1004,54 @@ class _StatisticsPageState extends State<StatisticsPage> {
   @override
   Widget build(BuildContext context) {
     final t = context.tr;
-    final events = view == _StatsView.library
+    final events = view == _StatsView.library || view == _StatsView.compare
         ? const <LibraryActivity>[]
         : widget.library.activity(start, end);
+    final tabs = {
+      _StatsView.library: t('Библиотека', 'Library'),
+      _StatsView.activity: t('Активность', 'Activity'),
+      _StatsView.recap: t('Итоги', 'Recap'),
+      _StatsView.compare: t('Сравнение', 'Compare'),
+    };
+    void switchView(_StatsView next) => setState(() => view = next);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 10),
-          child: SegmentedButton<_StatsView>(
-            showSelectedIcon: false,
-            segments: [
-              ButtonSegment(
-                value: _StatsView.library,
-                label: Text(t('Библиотека', 'Library')),
-              ),
-              ButtonSegment(
-                value: _StatsView.activity,
-                label: Text(t('Активность', 'Activity')),
-              ),
-              ButtonSegment(
-                value: _StatsView.recap,
-                label: Text(t('Итоги', 'Recap')),
-              ),
-            ],
-            selected: {view},
-            onSelectionChanged: (next) => setState(() => view = next.single),
+          child: LayoutBuilder(
+            builder: (_, box) {
+              if (box.maxWidth < MediaQuery.textScalerOf(context).scale(480)) {
+                return Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final tab in tabs.entries)
+                      ChoiceChip(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        labelPadding: const EdgeInsets.symmetric(horizontal: 8),
+                        label: Text(tab.value),
+                        selected: view == tab.key,
+                        showCheckmark: false,
+                        onSelected: (_) => switchView(tab.key),
+                      ),
+                  ],
+                );
+              }
+              return SegmentedButton<_StatsView>(
+                showSelectedIcon: false,
+                segments: [
+                  for (final tab in tabs.entries)
+                    ButtonSegment(value: tab.key, label: Text(tab.value)),
+                ],
+                selected: {view},
+                onSelectionChanged: (next) => switchView(next.single),
+              );
+            },
           ),
         ),
-        if (view != _StatsView.library) periodControls(),
+        if (view == _StatsView.activity || view == _StatsView.recap)
+          periodControls(),
         Expanded(
           child: ListView(
             key: ValueKey(view),
@@ -619,6 +1060,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
               _StatsView.library => libraryCharts(),
               _StatsView.activity => activityCharts(events),
               _StatsView.recap => [recap(events)],
+              _StatsView.compare => comparison(),
             },
           ),
         ),

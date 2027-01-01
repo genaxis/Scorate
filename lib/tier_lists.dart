@@ -285,26 +285,33 @@ class _TierListsState extends State<TierLists> {
   }
 
   Widget tile(Entry item) {
-    const placeholder = Icon(Icons.bookmark_border, size: 23);
+    final placeholder = Icon(
+      categoryIcon(item.category),
+      size: 26,
+      color: context.muted,
+    );
     final image = exportCovers[item.id] ?? widget.cover(item.id);
     final scheme = Theme.of(context).colorScheme;
     return SizedBox(
       width: 74,
       child: Column(
         children: [
-          SizedBox(
-            width: 74,
-            height: 91,
-            child: ColoredBox(
-              color: scheme.surfaceContainerHighest,
-              child: image == null
-                  ? placeholder
-                  : Image.memory(
-                      image,
-                      fit: BoxFit.cover,
-                      cacheWidth: 160,
-                      errorBuilder: (_, _, _) => placeholder,
-                    ),
+          ClipRRect(
+            borderRadius: controlRadius,
+            child: SizedBox(
+              width: 74,
+              height: 91,
+              child: ColoredBox(
+                color: scheme.surfaceContainerHighest,
+                child: image == null
+                    ? placeholder
+                    : Image.memory(
+                        image,
+                        fit: BoxFit.cover,
+                        cacheWidth: 160,
+                        errorBuilder: (_, _, _) => placeholder,
+                      ),
+              ),
             ),
           ),
           Padding(
@@ -326,6 +333,7 @@ class _TierListsState extends State<TierLists> {
     final scheme = Theme.of(context).colorScheme;
     final entries = rank?.entries ?? board.pool;
     final cards = [for (final id in entries) ?available[id]];
+    final tint = rank == null ? scheme.primary : Color(rank.colour);
     Widget target({String? before, required Widget Function(bool) builder}) =>
         exporting
         ? builder(false)
@@ -339,9 +347,19 @@ class _TierListsState extends State<TierLists> {
     return target(
       builder: (hover) => AnimatedContainer(
         duration: exporting ? Duration.zero : motion(context, 140),
-        padding: const EdgeInsets.all(8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerLow,
+          borderRadius: panelRadius,
+          color: Color.alphaBlend(
+            (hover ? scheme.primary : tint).withValues(
+              alpha: hover
+                  ? .14
+                  : rank == null
+                  ? 0
+                  : .05,
+            ),
+            scheme.surfaceContainerLow,
+          ),
           border: Border.all(
             color: hover ? scheme.primary : scheme.outlineVariant,
           ),
@@ -354,13 +372,23 @@ class _TierListsState extends State<TierLists> {
               spacing: 8,
               children: [
                 if (rank != null)
-                  Container(width: 4, height: 22, color: Color(rank.colour)),
+                  Container(
+                    width: 6,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: tint,
+                      borderRadius: controlRadius,
+                    ),
+                  ),
                 Expanded(
                   child: Text(
                     rank?.name ?? context.tr('Без ранга', 'Unranked'),
-                    style: Theme.of(context).textTheme.titleMedium,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
+                Text('${cards.length}', style: TextStyle(color: context.muted)),
                 if (rank != null && !exporting)
                   IconButton(
                     tooltip: context.tr('Изменить ранг', 'Edit tier'),
@@ -371,7 +399,7 @@ class _TierListsState extends State<TierLists> {
             ),
             if (cards.isEmpty && !exporting)
               Text(
-                context.tr('Перетащи сюда записи', 'Drop entries here'),
+                context.tr('Перетащите сюда записи', 'Drop entries here'),
                 style: TextStyle(color: context.muted),
               ),
             if (cards.isNotEmpty)
@@ -408,10 +436,17 @@ class _TierListsState extends State<TierLists> {
                               opacity: .35,
                               child: tile(item),
                             ),
-                            child: InkWell(
-                              mouseCursor: SystemMouseCursors.grab,
-                              onTap: () => widget.onOpen(item),
-                              child: tile(item),
+                            child: Tooltip(
+                              message: item.title,
+                              child: Material(
+                                type: MaterialType.transparency,
+                                child: InkWell(
+                                  borderRadius: controlRadius,
+                                  mouseCursor: SystemMouseCursors.grab,
+                                  onTap: () => widget.onOpen(item),
+                                  child: tile(item),
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -445,16 +480,24 @@ class _TierListsState extends State<TierLists> {
           if (boards.isEmpty)
             Text(
               t(
-                'Создай первый тир-лист и выбери записи из библиотеки.',
+                'Создайте первый тир-лист и выберите записи из библиотеки.',
                 'Create your first tier list and choose entries from your library.',
               ),
             ),
           for (final item in boards)
-            ListTile(
-              leading: const Icon(Icons.view_list_outlined),
-              title: Text(item.name),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => setState(() => active = item.id),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: RowCard(
+                child: ListTile(
+                  leading: Icon(
+                    Icons.view_list_outlined,
+                    color: context.accent,
+                  ),
+                  title: Text(item.name, style: theme.textTheme.titleMedium),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => setState(() => active = item.id),
+                ),
+              ),
             ),
         ],
       );
@@ -490,7 +533,7 @@ class _TierListsState extends State<TierLists> {
             TextButton.icon(
               onPressed: exporting || board.ranks.isEmpty
                   ? null
-                  : () => exportPng(board),
+                  : () async => exportPng(board),
               icon: const Icon(Icons.download_outlined),
               label: Text(t('Сохранить PNG', 'Save PNG')),
             ),

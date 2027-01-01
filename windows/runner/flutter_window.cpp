@@ -1,6 +1,7 @@
 #include "flutter_window.h"
 
 #include <optional>
+#include <string>
 #include <cwchar>
 #include <commdlg.h>
 #include <flutter/method_channel.h>
@@ -35,10 +36,29 @@ bool FlutterWindow::OnCreate() {
   files.SetMethodCallHandler([this](const auto& call, auto result) {
     const wchar_t* filter = nullptr;
     const wchar_t* default_name = nullptr;
+    std::wstring collection_name;
     const wchar_t* extension = nullptr;
     const auto& method = call.method_name();
     if (method == "cover") {
       filter = L"PNG, JPEG, WebP\0*.png;*.jpg;*.jpeg;*.webp\0\0";
+    } else if (method == "saveCalendar") {
+      filter = L"iCalendar\0*.ics\0\0";
+      default_name = L"Scorate.ics";
+      extension = L"ics";
+    } else if (method == "saveCollectionMarkdown") {
+      filter = L"Markdown\0*.md\0\0";
+      default_name = L"Scorate-collection.md";
+      extension = L"md";
+    } else if (method == "saveCollectionPng") {
+      filter = L"PNG\0*.png\0\0";
+      const auto* start = std::get_if<int32_t>(call.arguments());
+      collection_name = L"Scorate-collection";
+      if (start && *start > 1) {
+        collection_name += L"-" + std::to_wstring(*start);
+      }
+      collection_name += L".png";
+      default_name = collection_name.c_str();
+      extension = L"png";
     } else if (method == "saveTierPng" || method == "saveCardPng") {
       filter = L"PNG\0*.png\0\0";
       default_name = method == "saveTierPng" ? L"Scorate-tier-list.png"
@@ -54,6 +74,8 @@ bool FlutterWindow::OnCreate() {
       filter = L"JSON\0*.json\0\0";
       default_name = L"Scorate-library.json";
       extension = L"json";
+    } else if (method == "openLibraryCsv") {
+      filter = L"CSV / TSV\0*.csv;*.tsv\0\0";
     } else if (method == "saveLibraryCsv") {
       filter = L"CSV\0*.csv\0\0";
       default_name = L"Scorate-library.csv";

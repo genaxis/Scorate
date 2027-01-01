@@ -5,15 +5,50 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'library_transfer.dart';
+import 'csv_import.dart';
+import 'csv_import_dialog.dart';
 import 'preferences.dart';
 
 class LibraryDataActions extends StatefulWidget {
-  const LibraryDataActions(this.folder, this.onRestored, {super.key});
+  const LibraryDataActions(
+    this.folder,
+    this.onRestored, {
+    super.key,
+    this.onImported,
+  });
   final Directory folder;
   final VoidCallback onRestored;
+  final VoidCallback? onImported;
 
   @override
   State<LibraryDataActions> createState() => _LibraryDataActionsState();
+}
+
+Future<T> withBusyDialog<T>(
+  BuildContext context,
+  String label,
+  Future<T> Function() task,
+) async {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final progress = DialogRoute<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => PopScope(
+      canPop: false,
+      child: AlertDialog(
+        title: Text(label),
+        content: const LinearProgressIndicator(),
+      ),
+    ),
+  );
+  unawaited(navigator.push(progress));
+  try {
+    return await task();
+  } finally {
+    if (navigator.mounted && progress.isActive) {
+      navigator.removeRoute(progress);
+    }
+  }
 }
 
 class _LibraryDataActionsState extends State<LibraryDataActions> {
@@ -24,28 +59,8 @@ class _LibraryDataActionsState extends State<LibraryDataActions> {
   void report(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
-  Future<T> whileBusy<T>(String label, Future<T> Function() task) async {
-    final navigator = Navigator.of(context, rootNavigator: true);
-    final progress = DialogRoute<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => PopScope(
-        canPop: false,
-        child: AlertDialog(
-          title: Text(label),
-          content: const LinearProgressIndicator(),
-        ),
-      ),
-    );
-    unawaited(navigator.push(progress));
-    try {
-      return await task();
-    } finally {
-      if (navigator.mounted && progress.isActive) {
-        navigator.removeRoute(progress);
-      }
-    }
-  }
+  Future<T> whileBusy<T>(String label, Future<T> Function() task) =>
+      withBusyDialog(context, label, task);
 
   Future<void> export(LibraryExport format) async {
     if (working) return;
@@ -68,7 +83,7 @@ class _LibraryDataActionsState extends State<LibraryDataActions> {
       if (mounted) {
         report(
           t(
-            'Выбери другое имя: нельзя перезаписывать рабочую базу.',
+            'Выберите другое имя: нельзя перезаписывать рабочую базу.',
             'Choose another file: the live library cannot be overwritten.',
           ),
         );
@@ -76,6 +91,79 @@ class _LibraryDataActionsState extends State<LibraryDataActions> {
     } catch (_) {
       if (mounted) {
         report(t('Не удалось сохранить файл', 'Could not save file'));
+      }
+    } finally {
+      if (mounted) setState(() => working = false);
+    }
+  }
+
+  Future<void> importCsv() async {
+    if (working) return;
+    final t = context.tr;
+    setState(() => working = true);
+    var committing = false, committed = false;
+    try {
+      final source = await files.invokeMethod<String>('openLibraryCsv');
+      if (!mounted || source == null) return;
+      final sheet = await whileBusy(
+        t('Чтение CSV', 'Reading CSV'),
+        () => CsvSheet.read(source),
+      );
+      if (!mounted) return;
+      final plan = await showDialog<CsvPlan>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => CsvImportDialog(sheet, transfer.databasePath),
+      );
+      if (!mounted || plan == null) return;
+      committing = true;
+      await whileBusy(
+        t('Импорт CSV', 'Importing CSV'),
+        () => plan.commit(transfer.databasePath),
+      );
+      if (!mounted) return;
+      committed = true;
+      (widget.onImported ?? widget.onRestored)();
+      report(
+        plan.letterboxd
+            ? t(
+                'Добавлено просмотров: ${plan.viewCount} · Фильмов: ${plan.changes.length}',
+                'Viewings added: ${plan.viewCount} · Films: ${plan.changes.length}',
+              )
+            : t(
+                'Импортировано: ${plan.changes.length}',
+                'Imported: ${plan.changes.length}',
+              ),
+      );
+    } on FormatException catch (error) {
+      if (mounted) {
+        report(
+          error.message == 'size'
+              ? t(
+                  'Лимит: 32 МБ, 50 000 записей, 256 колонок.',
+                  'Limit: 32 MB, 50,000 entries, 256 columns.',
+                )
+              : t(
+                  'Проверьте кодировку UTF-8, кавычки и наличие заголовка и данных.',
+                  'Check UTF-8 encoding, quoting, headers and data.',
+                ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        report(
+          committed
+              ? t(
+                  'Импорт завершён. Перезапусти приложение для обновления данных.',
+                  'Import complete. Restart the app to refresh the library.',
+                )
+              : committing
+              ? t(
+                  'Не удалось импортировать. Проверьте доступ к базе и повторите предпросмотр.',
+                  'Import failed. Check database access and preview again.',
+                )
+              : t('Не удалось прочитать CSV', 'Could not read CSV'),
+        );
       }
     } finally {
       if (mounted) setState(() => working = false);
@@ -217,7 +305,7 @@ class _LibraryDataActionsState extends State<LibraryDataActions> {
       if (mounted) {
         report(
           t(
-            'Выбери резервную копию, а не рабочую базу.',
+            'Выберите файл резервной копии. Рабочая база уже открыта.',
             'Choose a backup file, not the live library.',
           ),
         );
@@ -351,6 +439,11 @@ class _LibraryDataActionsState extends State<LibraryDataActions> {
             TextButton(
               onPressed: working ? null : () => export(LibraryExport.csv),
               child: Text(t('Экспорт CSV', 'Export CSV')),
+            ),
+            OutlinedButton.icon(
+              onPressed: working ? null : importCsv,
+              icon: const Icon(Icons.upload_file_outlined),
+              label: Text(t('Импорт CSV', 'Import CSV')),
             ),
           ],
         ),

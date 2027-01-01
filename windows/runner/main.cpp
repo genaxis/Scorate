@@ -26,7 +26,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   FlutterWindow window(project);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"Scorate", size)) {
+  const std::wstring title = L"Scorate  v" + std::to_wstring(FLUTTER_VERSION_MAJOR) +
+                             L"." + std::to_wstring(FLUTTER_VERSION_MINOR) +
+                             L"." + std::to_wstring(FLUTTER_VERSION_PATCH);
+  if (!window.Create(title.c_str(), size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

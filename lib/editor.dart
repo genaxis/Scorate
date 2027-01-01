@@ -1,5 +1,8 @@
 import 'dart:async';
-import 'dart:typed_data';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +12,7 @@ import 'local_cover.dart';
 import 'appearance.dart';
 import 'preferences.dart';
 import 'progress.dart';
+import 'release_calendar.dart';
 import 'entry_details.dart' show RatingHistory;
 
 class Editor extends StatefulWidget {
@@ -16,6 +20,9 @@ class Editor extends StatefulWidget {
   final Library library;
   final Preferences prefs;
   final Hit? hit;
+  final CatalogCache? catalogCache;
+  final bool cachedHit;
+  final ValueChanged<Entry>? onOpenExisting;
   final bool mixed;
   final Future<bool> Function()? onDelete;
   const Editor(
@@ -24,6 +31,9 @@ class Editor extends StatefulWidget {
     this.prefs, {
     super.key,
     this.hit,
+    this.catalogCache,
+    this.cachedHit = false,
+    this.onOpenExisting,
     this.mixed = false,
     this.onDelete,
   });
@@ -36,12 +46,16 @@ class _EditorState extends State<Editor> {
   late int category = item.category, status = item.status;
   late bool favorite = item.favorite;
   late String title = item.title,
+      alternateTitles = item.alternateTitles,
       year = item.year,
       notes = item.notes,
       tags = item.tags,
       score = item.score?.toStringAsFixed(1) ?? '',
       minutes = item.minutes == 0 ? '' : '${item.minutes}';
   late Tracking tracking = item.tracking;
+  late DateTime? releaseDate = item.releaseDate,
+      reminderDate = item.reminderDate;
+  late Seasons otherSeasons = item.otherSeasons;
   Tracking get currentTracking => (
     status: status,
     season: tracksSeasons(category) ? tracking.season : 0,
@@ -51,11 +65,14 @@ class _EditorState extends State<Editor> {
   late final criteria = item.criteria.entries
       .map((e) => [e.key, e.value.first.toString(), e.value.last.toString()])
       .toList();
+  final templateRows = <List<String>>{};
   late final history = widget.library.history(item.id);
   late Uint8List? image = item.updated == 0
       ? null
       : widget.library.cover(item.id);
   bool changed = false;
+  bool catalogCover = false;
+  (Hit, Hit)? missingCover;
   late Uint8List? backdrop = item.updated == 0
       ? null
       : widget.library.backdrop(item.id);
@@ -70,15 +87,101 @@ class _EditorState extends State<Editor> {
   late bool mixed = widget.mixed;
   Timer? delay;
   List<Hit> suggestions = [];
+  Entry? duplicate;
+  bool get linkPending => item.updated == 0 && looksLikeLink(title);
   String? hint;
   bool searching = false, loading = false, started = false;
   int revision = 0, edition = 0;
+  late final String initialDraft;
+  late final Uint8List? initialImage, initialBackdrop;
+  bool confirmingClose = false;
+
+  String get draft => jsonEncode([
+    linkPending ? item.title : title,
+    alternateTitles,
+    year,
+    releaseDate?.toIso8601String(),
+    reminderDate?.toIso8601String(),
+    notes,
+    tags,
+    score,
+    minutes,
+    description,
+    genres,
+    credits,
+    source,
+    category,
+    status,
+    favorite,
+    tracking.season,
+    tracking.progress,
+    tracking.total,
+    encodeSeasons(otherSeasons),
+    criteria,
+  ]);
+
+  bool get dirty =>
+      draft != initialDraft ||
+      !listEquals(image, initialImage) ||
+      !listEquals(backdrop, initialBackdrop);
+
+  @override
+  void initState() {
+    super.initState();
+    initialDraft = draft;
+    initialImage = image;
+    initialBackdrop = backdrop;
+  }
+
+  Future<void> requestClose() async {
+    if (confirmingClose) return;
+    if (!dirty) {
+      Navigator.pop(context);
+      return;
+    }
+    confirmingClose = true;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(context.tr('Сохранить изменения?', 'Save changes?')),
+        content: Text(
+          context.tr(
+            'В записи есть несохранённые изменения.',
+            'This entry has unsaved changes.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(
+              context.tr('Продолжить редактирование', 'Keep editing'),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, 'discard'),
+            child: Text(context.tr('Не сохранять', 'Discard')),
+          ),
+          FilledButton(
+            onPressed: loading || linkPending || duplicate != null
+                ? null
+                : () => Navigator.pop(context, 'save'),
+            child: Text(context.tr('Сохранить', 'Save')),
+          ),
+        ],
+      ),
+    );
+    confirmingClose = false;
+    if (!mounted) return;
+    if (choice == 'discard') Navigator.pop(context);
+    if (choice == 'save') submit();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!started && widget.hit != null) {
       started = true;
-      selectHit(widget.hit!);
+      selectHit(widget.hit!, localOnly: widget.cachedHit);
     }
   }
 
@@ -94,10 +197,60 @@ class _EditorState extends State<Editor> {
     delay?.cancel();
     final id = ++revision, q = value.trim();
     setState(() {
+      duplicate = null;
+      missingCover = null;
       suggestions = [];
       hint = null;
       searching = false;
+      loading = false;
     });
+    if (linkPending) {
+      final link = catalogLink(q);
+      if (link == null) {
+        setState(() => hint = linkError(context, invalid: true));
+        return;
+      }
+      final lang = Localizations.localeOf(context).languageCode;
+      delay = Timer(
+        manual ? Duration.zero : const Duration(milliseconds: 300),
+        () async {
+          if (!mounted || id != revision) return;
+          setState(() => searching = true);
+          try {
+            final entries = widget.library.all();
+            final local = entries
+                .where((e) => catalogId(e.source) == link)
+                .firstOrNull;
+            if (local != null) {
+              setState(() {
+                duplicate = local;
+                searching = false;
+              });
+              return;
+            }
+            final data = await resolveCatalogLink(link, lang);
+            if (!mounted || id != revision) return;
+            final existing = catalogMatch(entries, data);
+            if (existing != null) {
+              setState(() {
+                duplicate = existing;
+                searching = false;
+              });
+              return;
+            }
+            await selectHit(data, resolved: true);
+          } catch (_) {
+            if (mounted && id == revision) {
+              setState(() {
+                searching = false;
+                hint = linkError(context);
+              });
+            }
+          }
+        },
+      );
+      return;
+    }
     if (q.isEmpty || (!manual && (q.length < 2 || item.updated != 0))) return;
     final lang = Localizations.localeOf(context).languageCode;
     final kinds = mixed ? [0, 1] : [category];
@@ -138,12 +291,18 @@ class _EditorState extends State<Editor> {
     );
   }
 
-  Future<void> selectHit(Hit hit) async {
+  Future<void> selectHit(
+    Hit hit, {
+    bool resolved = false,
+    bool localOnly = false,
+  }) async {
     delay?.cancel();
     if (widget.hit == null || edition > 0) FocusScope.of(context).unfocus();
     final id = ++revision;
     final lang = Localizations.localeOf(context).languageCode;
     setState(() {
+      duplicate = null;
+      missingCover = null;
       suggestions = [];
       hint = null;
       searching = false;
@@ -154,9 +313,19 @@ class _EditorState extends State<Editor> {
       }
       mixed = false;
     });
-    final data = await enrich(hit, lang);
+    final data =
+        widget.catalogCache?.detailsFor(hit) ??
+        (localOnly
+            ? widget.catalogCache?.localResult(hit) ?? hit
+            : resolved
+            ? hit
+            : await enrich(hit, lang));
     if (!mounted || revision != id) return;
-    final cover = await downloadCover(data.poster);
+    final cover = await (widget.catalogCache ?? suggestionCovers).forEntry(
+      hit,
+      data,
+      localOnly: localOnly,
+    );
     if (!mounted || revision != id) return;
     final existing = item.updated != 0;
     if (existing) {
@@ -168,14 +337,22 @@ class _EditorState extends State<Editor> {
       loading = false;
       if (existing && selection == null) return;
       bool use(String key) => !existing || selection!.contains(key);
+      final previousTitle = title;
       if (use('title')) titleInput.text = title = data.title;
+      alternateTitles = alternateNames(title, [
+        if (existing || edition == 0) alternateTitles,
+        if (existing && use('title')) previousTitle,
+        hit.alternateTitles,
+        data.alternateTitles,
+      ]);
       if (use('year')) year = data.year;
       if (use('description')) description = data.description;
       if (use('genres')) genres = data.genres;
       if (use('credits')) credits = data.detail;
-      if (data.source.isNotEmpty) source = data.source;
-      if (use('image') && cover != null) {
+      if (!existing || data.source.isNotEmpty) source = data.storedSource;
+      if (use('image') && (cover != null || (!existing && catalogCover))) {
         image = cover;
+        catalogCover = cover != null;
         changed = true;
       }
       edition++;
@@ -184,12 +361,46 @@ class _EditorState extends State<Editor> {
           'Данные подставлены. Нажмите «Сохранить», чтобы применить.',
           'Details filled in. Save to apply.',
         );
-      } else if (cover == null) {
-        hint = context.tr(
-          'Обложка недоступна. Можно выбрать файл.',
-          'No cover available. Choose a file instead.',
-        );
+      } else if (cover == null && image == null) {
+        if (hit.poster.isNotEmpty || data.poster.isNotEmpty) {
+          missingCover = (hit, data);
+        }
+        hint = hit.poster.isEmpty && data.poster.isEmpty
+            ? context.tr(
+                'У источника нет обложки. Можно выбрать файл.',
+                'No cover from this source. Choose a file instead.',
+              )
+            : localOnly
+            ? context.tr(
+                'Обложки нет в кэше. Можно выбрать файл.',
+                'Cover not cached. You can choose a file.',
+              )
+            : context.tr(
+                'Не удалось загрузить обложку. Можно выбрать файл.',
+                'Cover download failed. Choose a file instead.',
+              );
       }
+    });
+  }
+
+  Future<void> retryCover() async {
+    final pair = missingCover;
+    if (pair == null || loading) return;
+    final id = revision;
+    setState(() => loading = true);
+    final bytes = await (widget.catalogCache ?? suggestionCovers).forEntry(
+      pair.$1,
+      pair.$2,
+    );
+    if (!mounted || id != revision) return;
+    setState(() {
+      loading = false;
+      if (bytes == null || missingCover != pair || image != null) return;
+      image = bytes;
+      catalogCover = true;
+      changed = true;
+      missingCover = null;
+      hint = null;
     });
   }
 
@@ -243,7 +454,9 @@ class _EditorState extends State<Editor> {
                       ),
                     for (final e in changes.entries)
                       CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                        ),
                         controlAffinity: ListTileControlAffinity.leading,
                         value: selected.contains(e.key),
                         onChanged: (v) => toggle(e.key, v),
@@ -278,7 +491,9 @@ class _EditorState extends State<Editor> {
                       ),
                     if (bytes != null)
                       CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                        ),
                         controlAffinity: ListTileControlAffinity.leading,
                         value: selected.contains('image'),
                         onChanged: (v) => toggle('image', v),
@@ -332,6 +547,9 @@ class _EditorState extends State<Editor> {
             backdropChanged = true;
           } else {
             image = bytes;
+            missingCover = null;
+            hint = null;
+            catalogCover = false;
             changed = true;
           }
           error = null;
@@ -354,11 +572,37 @@ class _EditorState extends State<Editor> {
     }
   }
 
+  bool valid(double? n) => n != null && n >= 0 && n <= 10;
+
+  Map<String, List<double>>? readCriteria() {
+    final values = <String, List<double>>{};
+    for (final c in criteria) {
+      if (templateRows.contains(c) && c[1].trim().isEmpty) continue;
+      final name = c[0].trim(), value = number(c[1]), weight = number(c[2]);
+      if (name.isEmpty ||
+          values.containsKey(name) ||
+          !valid(value) ||
+          weight == null ||
+          !weight.isFinite ||
+          weight < .1 ||
+          weight > 100) {
+        return null;
+      }
+      values[name] = [value!, weight];
+    }
+    return values;
+  }
+
   void submit() {
+    if (loading ||
+        confirmingClose ||
+        ModalRoute.of(context)?.isCurrent != true) {
+      return;
+    }
     void fail(String s) => setState(() => error = s);
+    if (linkPending || duplicate != null) return;
     final rating = number(score);
     final duration = minutes.trim().isEmpty ? 0 : int.tryParse(minutes.trim());
-    bool valid(double? n) => n != null && n >= 0 && n <= 10;
     if (title.trim().isEmpty) {
       return fail(context.tr('Введите название', 'Enter a title'));
     }
@@ -392,31 +636,25 @@ class _EditorState extends State<Editor> {
         ),
       );
     }
-    final values = <String, List<double>>{};
-    for (final c in criteria) {
-      final name = c[0].trim(), value = number(c[1]), weight = number(c[2]);
-      if (name.isEmpty ||
-          values.containsKey(name) ||
-          !valid(value) ||
-          weight == null ||
-          !weight.isFinite ||
-          weight < 0.1 ||
-          weight > 100) {
-        return fail(
-          context.tr(
-            'Укажите разные критерии, баллы 0–10 и вес от 0,1 до 100',
-            'Use unique criteria, scores from 0 to 10 and weights from 0.1 to 100',
-          ),
-        );
-      }
-      values[name] = [value!, weight];
+    final values = readCriteria();
+    if (values == null) {
+      return fail(
+        context.tr(
+          'Укажите разные критерии, баллы 0–10 и вес от 0,1 до 100',
+          'Use unique criteria, scores from 0 to 10 and weights from 0.1 to 100',
+        ),
+      );
     }
     try {
+      final ref = catalogId(source);
       final saved = widget.library.save(
         Entry(
           id: item.id,
           title: title.trim(),
+          alternateTitles: alternateNames(title, [alternateTitles]),
           year: year,
+          releaseDate: releaseDate,
+          reminderDate: reminderDate,
           description: description.trim(),
           genres: genres.trim(),
           credits: credits.trim(),
@@ -430,6 +668,7 @@ class _EditorState extends State<Editor> {
           progress: value.progress,
           total: value.total,
           season: value.season,
+          otherSeasons: tracksSeasons(category) ? otherSeasons : const {},
           favorite: favorite,
           criteria: values,
         ),
@@ -438,6 +677,10 @@ class _EditorState extends State<Editor> {
         backdrop: backdropChanged ? backdrop : null,
         clearBackdrop: backdropChanged && backdrop == null,
         expectedVersion: item.updated == 0 ? null : item.updated,
+        findDuplicate: item.updated == 0 && ref != null
+            ? (entries) =>
+                  entries.where((e) => catalogId(e.source) == ref).firstOrNull
+            : null,
       );
       if (!saved) {
         return fail(
@@ -448,6 +691,8 @@ class _EditorState extends State<Editor> {
         );
       }
       Navigator.pop(context, true);
+    } on DuplicateEntry catch (e) {
+      setState(() => duplicate = e.entry);
     } catch (_) {
       fail(
         context.tr(
@@ -483,27 +728,49 @@ class _EditorState extends State<Editor> {
     List<String> items,
     int value,
     ValueChanged<int> update,
-  ) => DropdownButtonFormField<int>(
-    borderRadius: controlRadius,
+  ) => ControlMenu<int>(
+    fieldWidth: 320,
     key: ValueKey((label, value)),
-    initialValue: value,
-    isExpanded: true,
-    decoration: InputDecoration(labelText: label),
-    items: [
-      for (int i = 0; i < items.length; i++)
-        DropdownMenuItem(
-          value: i,
-          child: Text(items[i], overflow: TextOverflow.ellipsis),
-        ),
-    ],
-    onChanged: (v) => setState(() => update(v!)),
+    selected: value,
+    label: items[value],
+    tooltip: label,
+    options: [for (int i = 0; i < items.length; i++) (i, items[i])],
+    onSelected: (v) => setState(() => update(v)),
   );
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
+    final theme = Theme.of(context);
+    final values = readCriteria();
+    final result = values == null ? null : Entry.weightedScore(values.values);
+    final template = widget.prefs.criteriaTemplate(category);
+    final names = criteria.map((c) => c.first.trim().toLowerCase()).toSet();
+    final missing = template.entries
+        .where((e) => !names.contains(e.key.toLowerCase()))
+        .toList();
+    Widget heading(IconData icon, String name) => Row(
+      spacing: 8,
+      children: [
+        Icon(icon, color: context.accent, size: 21),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: (MediaQuery.sizeOf(context).width - 115).clamp(0, 320),
+          ),
+          child: Text(
+            name,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        const Expanded(child: Divider()),
+      ],
+    );
+    final dialog = AlertDialog(
       insetPadding: const EdgeInsets.all(14),
       title: Row(
+        spacing: 10,
         children: [
+          Icon(categoryIcon(category), color: context.accent),
           Expanded(
             child: Text(
               item.updated == 0
@@ -546,22 +813,56 @@ class _EditorState extends State<Editor> {
                   readOnly: loading,
                   autofocus: item.updated == 0 && widget.hit == null,
                   onChanged: suggest,
+                  onFieldSubmitted: (_) {
+                    if (linkPending) suggest(title, manual: true);
+                  },
                   decoration: InputDecoration(
                     labelText: context.tr('Название', 'Title'),
                     helperText: item.updated == 0 && widget.hit == null
-                        ? mixed
-                              ? context.tr(
-                                  'Онлайн-поиск фильмов и сериалов',
-                                  'Online film and series search',
-                                )
-                              : context.tr(
-                                  'Подсказки из каталога при вводе',
-                                  'Online suggestions as you type',
-                                )
+                        ? context.tr(
+                            'Введите название или вставьте ссылку',
+                            'Type a title or paste a link',
+                          )
                         : null,
                     helperMaxLines: 2,
                   ),
                 ),
+                if (duplicate case final found?)
+                  RowCard(
+                    highlight: true,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${context.tr("В библиотеке", "In library")} · ${context.states[found.status]}',
+                            style: TextStyle(color: context.accent),
+                          ),
+                          Text(
+                            [
+                              found.title,
+                              if (found.year.isNotEmpty) found.year,
+                              context.types[found.category],
+                            ].join(' · '),
+                          ),
+                          if (widget.onOpenExisting != null)
+                            TextButton.icon(
+                              onPressed: () => widget.onOpenExisting!(found),
+                              icon: const Icon(Icons.open_in_new),
+                              label: Text(
+                                context.tr('Открыть запись', 'Open entry'),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (linkPending && hint != null && catalogLink(title) != null)
+                  TextButton(
+                    onPressed: () => suggest(title, manual: true),
+                    child: Text(context.tr('Повторить поиск', 'Retry search')),
+                  ),
                 if (item.updated != 0)
                   Align(
                     alignment: Alignment.centerLeft,
@@ -606,11 +907,41 @@ class _EditorState extends State<Editor> {
                   ),
                 if (hint != null)
                   Text(hint!, style: TextStyle(color: context.muted)),
+                if (missingCover != null && !loading)
+                  TextButton.icon(
+                    onPressed: retryCover,
+                    icon: const Icon(Icons.refresh),
+                    label: Text(
+                      context.tr(
+                        'Повторить загрузку обложки',
+                        'Retry cover download',
+                      ),
+                    ),
+                  ),
+                if (item.updated == 0 &&
+                    edition > 0 &&
+                    !linkPending &&
+                    source.isNotEmpty)
+                  Text(
+                    [
+                      context.types[category],
+                      if (year.isNotEmpty) year,
+                      source.split(' · ').first,
+                    ].join(' · '),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: context.accent,
+                    ),
+                  ),
                 if (suggestions.isNotEmpty)
                   Column(
                     children: [
                       for (final hit in suggestions)
-                        HitRow(hit, () => selectHit(hit), compact: true),
+                        HitRow(
+                          hit,
+                          () => selectHit(hit),
+                          compact: true,
+                          cache: widget.catalogCache,
+                        ),
                     ],
                   ),
                 Wrap(
@@ -618,12 +949,15 @@ class _EditorState extends State<Editor> {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (image != null)
-                      Image.memory(
-                        image!,
-                        height: 144,
-                        width: 102,
-                        fit: BoxFit.cover,
-                        cacheWidth: 220,
+                      ClipRRect(
+                        borderRadius: controlRadius,
+                        child: Image.memory(
+                          image!,
+                          height: 144,
+                          width: 102,
+                          fit: category == 7 ? BoxFit.contain : BoxFit.cover,
+                          cacheWidth: 220,
+                        ),
                       ),
                     OutlinedButton.icon(
                       onPressed: pick,
@@ -639,11 +973,16 @@ class _EditorState extends State<Editor> {
                         tooltip: context.tr('Убрать обложку', 'Remove cover'),
                         onPressed: () => setState(() {
                           image = null;
+                          catalogCover = false;
                           changed = true;
                         }),
                         icon: const Icon(Icons.close),
                       ),
                   ],
+                ),
+                heading(
+                  Icons.timelapse_outlined,
+                  context.tr('Прогресс и оценка', 'Progress and rating'),
                 ),
                 select(
                   context.tr('Статус', 'Status'),
@@ -651,6 +990,14 @@ class _EditorState extends State<Editor> {
                   status,
                   (v) => status = v,
                 ),
+                if (status == 0 || releaseDate != null || reminderDate != null)
+                  ScheduleFields(
+                    release: releaseDate,
+                    reminder: reminderDate,
+                    planned: status == 0,
+                    onRelease: (day) => setState(() => releaseDate = day),
+                    onReminder: (day) => setState(() => reminderDate = day),
+                  ),
                 Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: Tooltip(
@@ -661,11 +1008,20 @@ class _EditorState extends State<Editor> {
                           context,
                           category,
                           currentTracking,
+                          tracksSeasons(category) ? otherSeasons : const {},
                         );
                         if (mounted && value != null) {
                           setState(() {
-                            tracking = value;
-                            status = value.status;
+                            otherSeasons =
+                                value.restart || !tracksSeasons(category)
+                                ? const {}
+                                : switchSeason(
+                                    otherSeasons,
+                                    currentTracking,
+                                    value.tracking,
+                                  );
+                            tracking = value.tracking;
+                            status = tracking.status;
                           });
                         }
                       },
@@ -683,7 +1039,7 @@ class _EditorState extends State<Editor> {
                       child: field(
                         context.tr('Год', 'Year'),
                         year,
-                        (v) => year = v,
+                        (v) => setState(() => year = v),
                       ),
                     ),
                     Expanded(
@@ -695,9 +1051,9 @@ class _EditorState extends State<Editor> {
                     ),
                   ],
                 ),
-                Text(
+                heading(
+                  Icons.info_outline,
                   context.tr('О произведении', 'About'),
-                  style: Theme.of(context).textTheme.titleMedium,
                 ),
                 Wrap(
                   spacing: 6,
@@ -730,6 +1086,21 @@ class _EditorState extends State<Editor> {
                   ],
                 ),
                 field(
+                  context.tr('Альтернативные названия', 'Alternative titles'),
+                  alternateTitles,
+                  (value) => alternateTitles = value,
+                  lines: 2,
+                ),
+                Text(
+                  context.tr(
+                    'По одному названию на строку',
+                    'One title per line',
+                  ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: context.muted),
+                ),
+                field(
                   context.tr('Длительность, мин', 'Duration, min'),
                   minutes,
                   (value) => minutes = value,
@@ -752,10 +1123,7 @@ class _EditorState extends State<Editor> {
                     source,
                     style: TextStyle(color: context.muted, fontSize: 12),
                   ),
-                Text(
-                  context.tr('Личное', 'Personal'),
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+                heading(Icons.notes_outlined, context.tr('Личное', 'Personal')),
                 field(
                   context.tr('Теги через запятую', 'Comma-separated tags'),
                   tags,
@@ -767,38 +1135,141 @@ class _EditorState extends State<Editor> {
                   (v) => notes = v,
                   lines: 3,
                 ),
+                heading(
+                  Icons.star_outline,
+                  context.tr('Критерии оценки', 'Rating criteria'),
+                ),
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (template.isNotEmpty)
+                      FilledButton.tonalIcon(
+                        icon: const Icon(Icons.playlist_add),
+                        label: Text(
+                          context.tr('Применить шаблон', 'Apply template'),
+                        ),
+                        onPressed: missing.isEmpty
+                            ? null
+                            : () => setState(() {
+                                for (final e in missing) {
+                                  final row = [e.key, '', e.value.toString()];
+                                  templateRows.add(row);
+                                  criteria.add(row);
+                                }
+                              }),
+                      ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.tune),
+                      label: Text(
+                        context.tr('Настроить шаблон', 'Edit template'),
+                      ),
+                      onPressed: () async {
+                        await editCriteriaTemplate(
+                          context,
+                          widget.prefs,
+                          category: category,
+                        );
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ],
+                ),
+                if (missing.isNotEmpty)
+                  Text(
+                    missing.map((e) => e.key).join(' · '),
+                    style: TextStyle(color: context.muted),
+                  ),
+                if (criteria.any(templateRows.contains))
+                  Text(
+                    context.tr(
+                      'Критерии шаблона без балла не сохраняются.',
+                      'Template criteria without a score are skipped.',
+                    ),
+                    style: TextStyle(color: context.muted),
+                  ),
                 for (final c in criteria)
-                  Row(
+                  Column(
                     key: ObjectKey(c),
-                    spacing: 6,
+                    spacing: 12,
                     children: [
-                      Expanded(
-                        flex: 2,
-                        child: field(
+                      if (MediaQuery.sizeOf(context).width < 540)
+                        field(
                           context.tr('Критерий', 'Criterion'),
                           c[0],
-                          (v) => c[0] = v,
+                          (v) => setState(() => c[0] = v),
                         ),
-                      ),
-                      Expanded(
-                        child: field(
-                          context.tr('Балл', 'Score'),
-                          c[1],
-                          (v) => c[1] = v,
-                        ),
-                      ),
-                      Expanded(
-                        child: field(
-                          context.tr('Вес', 'Weight'),
-                          c[2],
-                          (v) => c[2] = v,
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () => setState(() => criteria.remove(c)),
-                        icon: const Icon(Icons.close),
+                      Row(
+                        spacing: 6,
+                        children: [
+                          if (MediaQuery.sizeOf(context).width >= 540)
+                            Expanded(
+                              flex: 2,
+                              child: field(
+                                context.tr('Критерий', 'Criterion'),
+                                c[0],
+                                (v) => setState(() => c[0] = v),
+                              ),
+                            ),
+                          Expanded(
+                            child: field(
+                              context.tr('Балл', 'Score'),
+                              c[1],
+                              (v) => setState(() => c[1] = v),
+                            ),
+                          ),
+                          Expanded(
+                            child: field(
+                              context.tr('Вес', 'Weight'),
+                              c[2],
+                              (v) => setState(() => c[2] = v),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: context.tr(
+                              'Удалить критерий',
+                              'Remove criterion',
+                            ),
+                            onPressed: () => setState(() => criteria.remove(c)),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ],
                       ),
                     ],
+                  ),
+                if (values == null || values.isNotEmpty)
+                  RowCard(
+                    highlight: result != null,
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        spacing: 12,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              result == null
+                                  ? context.tr(
+                                      'Укажите разные названия, баллы от 0 до 10 и вес от 0,1 до 100.',
+                                      'Enter unique names, scores from 0 to 10 and weights from 0.1 to 100.',
+                                    )
+                                  : context.tr(
+                                      'Средневзвешенная оценка',
+                                      'Weighted average',
+                                    ),
+                            ),
+                          ),
+                          if (result != null)
+                            Text(
+                              result.toStringAsFixed(1),
+                              key: const ValueKey('criteria-preview'),
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                color: widget.prefs.score(context, result),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 TextButton.icon(
                   onPressed: () => setState(() => criteria.add(['', '', '1'])),
@@ -846,14 +1317,29 @@ class _EditorState extends State<Editor> {
             label: Text(context.tr('Удалить', 'Delete')),
           ),
         TextButton(
-          onPressed: () => Navigator.pop(context),
+          onPressed: requestClose,
           child: Text(context.tr('Отмена', 'Cancel')),
         ),
         FilledButton(
-          onPressed: loading ? null : submit,
+          onPressed: loading || linkPending || duplicate != null
+              ? null
+              : submit,
           child: Text(context.tr('Сохранить', 'Save')),
         ),
       ],
+    );
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) requestClose();
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyS, control: true): submit,
+          const SingleActivator(LogicalKeyboardKey.escape): requestClose,
+        },
+        child: Focus(autofocus: true, child: dialog),
+      ),
     );
   }
 }

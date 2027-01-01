@@ -4,6 +4,30 @@ import 'package:scorate/recommendations.dart';
 
 void main() {
   test(
+    'Similar entries can fill twelve places without including the current work',
+    () {
+      final items = List.generate(
+        16,
+        (i) => Entry(title: 'Фильм $i', genres: 'Драма'),
+      );
+      final similar = similarEntries(items.first, items);
+      expect(similar, hasLength(12));
+      expect(similar, isNot(contains(items.first)));
+      final book = Entry(
+        title: 'Солярис',
+        category: 9,
+        credits: 'Автор: Станислав Лем',
+      );
+      final other = Entry(
+        title: 'Эдем',
+        category: 9,
+        credits: 'Станислав Лем',
+        source: 'Open Library · /works/OL1W',
+      );
+      expect(similarEntries(book, [book, other]), [other]);
+    },
+  );
+  test(
     'Recommendations use personal ratings, multilingual genres and known duration',
     () {
       final liked = Entry(

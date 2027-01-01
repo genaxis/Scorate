@@ -11,6 +11,8 @@ import 'package:scorate/library_transfer.dart';
 import 'package:scorate/library_data_actions.dart';
 import 'package:scorate/preferences.dart';
 import 'package:scorate/rankings_store.dart';
+import 'package:scorate/timeline.dart';
+import 'package:scorate/watch_queue.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
@@ -64,12 +66,17 @@ void main() {
         score: 9,
         category: 1,
         status: 1,
-        season: 2,
+        season: specials,
+        otherSeasons: const {
+          1: (progress: 10, total: 10),
+          2: (progress: 3, total: 8),
+        },
         progress: 3,
       );
       final second = Entry(title: 'Продолжение', score: 8);
       final cover = Uint8List.fromList([1, 2, 3]);
       library.save(first, image: cover, backdrop: cover);
+      library.saveEventNote(library.timeline().single, 'Второй сезон');
       library.save(second);
       final preferences = Preferences(library);
       addTearDown(preferences.dispose);
@@ -84,14 +91,21 @@ void main() {
         cover: cover,
       );
       groups.addMembers(group, [first.id, second.id]);
-      groups.saveRule('Сериалы', const FilterPreset(category: 1));
+      groups.saveComment(group, first.id, 'Сначала пролог');
+      groups.saveRule(
+        'Сериалы',
+        const FilterPreset(category: 1, minScore: 8, addedDays: 30),
+      );
       final rankings = RankingsStore(library.db);
       final tier = rankings.createBoard('Топ');
       rankings.editBoard(tier, (board) => board.pool.add(first.id));
       rankings.vote(first.id, second.id);
+      expect(library.saveQueue([], [first.id]), isTrue);
 
       final backup = '${root.path}/portable.sqlite';
       await transfer.export(backup, LibraryExport.sqlite);
+      expect(library.saveQueue([first.id], []), isTrue);
+      library.saveEventNote(library.timeline(notesOnly: true).single, '');
       library.save(Entry(id: first.id, title: 'Новый вариант', score: 6));
       preferences.set('mode', 'dark');
       groups.remove(group);
@@ -109,6 +123,7 @@ void main() {
       final recovery = await transfer.restore(prepared);
       await prepared.discard();
       preferences.reload();
+      expect(library.queueIds, [first.id]);
       expect(preferences.mode, 'light');
       expect(preferences.savedFilters['Сериалы']?.category, 1);
       expect(library.find(first.id)?.title, 'Оригинал');
@@ -116,9 +131,12 @@ void main() {
       expect(library.backdrop(first.id), cover);
       expect(library.history(first.id).single['score'], 9);
       expect(library.find(first.id)?.tracking, first.tracking);
+      expect(library.find(first.id)?.otherSeasons, first.otherSeasons);
       expect(library.diary(first.id).single.tracking, first.tracking);
+      expect(library.timeline(notesOnly: true).single.note, 'Второй сезон');
       expect(groups.cover(group), cover);
       expect(groups.members(group), [first.id, second.id]);
+      expect(groups.comments(group), {first.id: 'Сначала пролог'});
       expect(
         groups
             .all()
@@ -204,6 +222,7 @@ void main() {
       );
       final deleted = Entry(title: 'Скрытая запись');
       library.save(saved);
+      library.saveEventNote(library.timeline().single, 'Отличная серия');
       library.save(deleted);
       library.setDeleted(deleted.id, true);
 
@@ -218,6 +237,7 @@ void main() {
       expect(entries.single['notes'], saved.notes);
       expect(entries.single['ratingHistory'].single['score'], 8);
       expect(entries.single['diary'].single['season'], 2);
+      expect(entries.single['diaryNotes'].single['note'], 'Отличная серия');
       final bytes = csv.readAsBytesSync();
       expect(bytes.take(3), [239, 187, 191]);
       final text = utf8.decode(bytes);

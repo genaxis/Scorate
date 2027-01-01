@@ -76,7 +76,105 @@ const _genres = {
   'casual': 'Казуальная игра',
   'sports': 'Спорт',
   'rpg': 'Ролевая игра',
+  'shooter': 'Шутер',
+  'racing': 'Гонки',
+  'puzzle': 'Головоломка',
+  'supernatural': 'Мистика',
+  'legal': 'Юридическая драма',
+  'medical': 'Медицина',
 };
+
+String russianCredits(String text, [Map<String, String> people = const {}]) {
+  const countries = {
+    'United States': 'США',
+    'USA': 'США',
+    'United Kingdom': 'Великобритания',
+    'UK': 'Великобритания',
+    'Germany': 'Германия',
+    'West Germany': 'ФРГ',
+    'France': 'Франция',
+    'Canada': 'Канада',
+    'Australia': 'Австралия',
+    'Italy': 'Италия',
+    'Spain': 'Испания',
+    'Japan': 'Япония',
+    'Russia': 'Россия',
+    'Soviet Union': 'СССР',
+    'South Korea': 'Южная Корея',
+    'China': 'Китай',
+    'Hong Kong': 'Гонконг',
+    'India': 'Индия',
+    'Netherlands': 'Нидерланды',
+    'Sweden': 'Швеция',
+    'Denmark': 'Дания',
+    'Norway': 'Норвегия',
+    'Ireland': 'Ирландия',
+    'New Zealand': 'Новая Зеландия',
+    'Mexico': 'Мексика',
+    'Brazil': 'Бразилия',
+    'Poland': 'Польша',
+    'Czech Republic': 'Чехия',
+    'Belgium': 'Бельгия',
+    'Austria': 'Австрия',
+    'Switzerland': 'Швейцария',
+    'Finland': 'Финляндия',
+    'Turkey': 'Турция',
+    'Argentina': 'Аргентина',
+    'Ukraine': 'Украина',
+    'Portugal': 'Португалия',
+    'Hungary': 'Венгрия',
+    'Taiwan': 'Тайвань',
+  };
+  return text
+      .split('·')
+      .map(
+        (part) => part
+            .split(',')
+            .map((s) {
+              final value = s.trim();
+              return countries[value] ??
+                  people[value] ??
+                  value.replaceFirstMapped(
+                    RegExp(r'^(\d+)\s*min(?:utes)?\.?$'),
+                    (m) => '${m[1]} мин',
+                  );
+            })
+            .join(', '),
+      )
+      .join('  ·  ');
+}
+
+// Only translate people credited on this work, never arbitrary names from
+// the user's notes or another work with a similar title.
+Future<String> _translatedCredits(Hit hit) async {
+  if (!cinema.contains(hit.category)) return hit.detail;
+  final plain = russianCredits(hit.detail);
+  if (_reference(hit)?.$1 != 'P345' || !RegExp('[A-Za-z]').hasMatch(plain)) {
+    return plain;
+  }
+  final query =
+      '''SELECT DISTINCT ?en ?ru WHERE {
+    ?work wdt:P345 "${hit.id}" .
+    ?work (wdt:P161|wdt:P57|wdt:P58|wdt:P170) ?person .
+    ?person rdfs:label ?en, ?ru .
+    FILTER(LANG(?en)="en" && LANG(?ru)="ru")
+  } LIMIT 120''';
+  try {
+    final response = await api(
+      Uri.https('query.wikidata.org', '/sparql', {
+        'format': 'json',
+        'query': query,
+      }),
+    ).timeout(const Duration(seconds: 4));
+    final people = <String, String>{
+      for (final row in response['results']['bindings'])
+        row['en']['value']: row['ru']['value'],
+    };
+    return russianCredits(hit.detail, people);
+  } catch (_) {
+    return plain;
+  }
+}
 
 String russianGenres(String text) => text
     .split(',')
@@ -90,7 +188,9 @@ typedef _Russian = ({String name, String page, String summary});
 final _translations = <String, _Russian>{};
 
 (String, String)? _reference(Hit hit) {
-  if (hit.source.startsWith('Cinemeta') &&
+  if ((hit.source.startsWith('Cinemeta') ||
+          hit.source.startsWith('IMDb · ') ||
+          hit.source.startsWith('TVmaze · ')) &&
       RegExp(r'^tt[0-9]+$').hasMatch(hit.id)) {
     return ('P345', hit.id);
   }
@@ -156,11 +256,13 @@ Future<List<Hit>> localizedHits(List<Hit> hits, String lang) async {
   await _resolve(hits);
   return hits.map((h) {
     final ru = _translations[_reference(h)?.$2];
+    final title = ru?.name ?? h.title;
     return Hit(
-      ru?.name ?? h.title,
+      title,
       h.category,
       h.year,
-      h.detail,
+      cinema.contains(h.category) ? russianCredits(h.detail) : h.detail,
+      alternateTitles: alternateNames(title, [h.title, h.alternateTitles]),
       id: h.id,
       poster: h.poster,
       description: h.description,
@@ -173,9 +275,10 @@ Future<List<Hit>> localizedHits(List<Hit> hits, String lang) async {
 Future<Hit> enrich(Hit hit, String lang, {bool strict = false}) async {
   final data = await _details(hit, lang, strict: strict);
   if (lang != 'ru') return data;
+  final credits = _translatedCredits(data);
   await _resolve([hit]);
   final info = _translations[_reference(hit)?.$2];
-  var description = data.description, source = data.source;
+  var description = data.description, source = data.storedSource;
   final cyrillic = RegExp('[А-Яа-яЁё]');
   if (info != null && !cyrillic.hasMatch(description)) {
     if (cyrillic.hasMatch(info.summary)) description = info.summary;
@@ -201,11 +304,18 @@ Future<Hit> enrich(Hit hit, String lang, {bool strict = false}) async {
       } catch (_) {}
     }
   }
+  final title = info?.name ?? data.title;
   return Hit(
-    info?.name ?? data.title,
+    title,
     data.category,
     data.year,
-    data.detail,
+    await credits,
+    alternateTitles: alternateNames(title, [
+      hit.title,
+      hit.alternateTitles,
+      data.title,
+      data.alternateTitles,
+    ]),
     id: hit.id,
     poster: data.poster,
     description: description,

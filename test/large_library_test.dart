@@ -96,6 +96,23 @@ void main() {
         '10000-entry widget test: opening ${opening}ms, search ${search}ms, '
         'favourite ${clock.elapsedMilliseconds}ms (including widget pumps)',
       );
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Таблица'));
+      await tester.pumpAndSettle();
+      final header = find.byKey(const ValueKey('sort-title'));
+      final position = tester.getTopLeft(header);
+      final titles = find.textContaining('Запись ');
+      expect(titles.evaluate().length, inInclusiveRange(1, 100));
+      final top = tester.widget<Text>(titles.first).data!;
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1800));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(header), position);
+      expect(find.text(top), findsNothing);
+      expect(titles.evaluate().length, inInclusiveRange(1, 100));
+      await tester.tap(header);
+      await tester.pumpAndSettle();
+      expect(find.text('Запись 1'), findsOneWidget);
     },
   );
 }

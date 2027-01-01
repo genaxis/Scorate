@@ -68,7 +68,10 @@ const _tables = {
   'history': ['id', 'changed', 'score'],
   'preferences': ['name', 'value'],
   'entry_activity': ['entry_id', 'changed', 'kind'],
+  'diary_notes': ['entry_id', 'changed', 'note'],
+  'letterboxd_views': ['entry_id', 'changed', 'watched', 'uri', 'rewatch'],
   'entry_backdrops': ['entry_id', 'image'],
+  'watch_queue': ['entry_id', 'position'],
   'entry_diary': [
     'entry_id',
     'changed',
@@ -88,6 +91,7 @@ const _tables = {
     'cover',
   ],
   'collection_entries': ['group_id', 'entry_id', 'position'],
+  'collection_comments': ['group_id', 'entry_id', 'comment'],
   'collection_rules': ['group_id', 'data'],
   'tier_boards': ['id', 'name', 'data'],
   'duel_votes': ['id', 'winner', 'loser'],
@@ -216,10 +220,10 @@ void _validateContent(Database db, [Iterable<String> tables = const []]) {
           item.category >= categories.length ||
           item.status < 0 ||
           item.status >= statuses.length ||
-          item.season < 0 ||
+          item.season < specials ||
           item.minutes < 0 ||
           item.minutes > 10080 ||
-          (item.season > 0 && !tracksSeasons(item.category)) ||
+          (item.season != 0 && !tracksSeasons(item.category)) ||
           (item.score != null &&
               (!item.score!.isFinite || item.score! < 0 || item.score! > 10)) ||
           item.criteria.values.any((pair) => pair.length != 2)) {
@@ -249,8 +253,8 @@ void _validateContent(Database db, [Iterable<String> tables = const []]) {
          OR typeof(category) != 'integer' OR category NOT BETWEEN 0 AND ?
          OR typeof(previous_status) != 'integer' OR previous_status NOT BETWEEN 0 AND ?
          OR typeof(status) != 'integer' OR status NOT BETWEEN 0 AND ?
-         OR typeof(season) != 'integer' OR season < 0
-         OR (season > 0 AND category NOT IN (1,3,4,6))
+         OR typeof(season) != 'integer' OR season < -1
+         OR (season != 0 AND category NOT IN (1,3,4,6))
          OR typeof(progress) != 'integer' OR progress < 0
          OR typeof(total) != 'integer' OR total < 0 OR (total > 0 AND progress > total)
        LIMIT 1''',
@@ -258,6 +262,37 @@ void _validateContent(Database db, [Iterable<String> tables = const []]) {
           )
           .isNotEmpty) {
     throw const FormatException('Invalid diary in backup.');
+  }
+  if (has('letterboxd_views')) {
+    if (!has('entry_diary') ||
+        db.select(
+          '''SELECT 1 FROM letterboxd_views v
+        WHERE NOT EXISTS (SELECT 1 FROM entry_diary d WHERE d.entry_id=v.entry_id
+          AND d.changed=v.changed AND d.status=2 AND d.previous_status!=2) LIMIT 1''',
+        ).isNotEmpty) {
+      throw const FormatException('Missing Letterboxd diary event.');
+    }
+    for (final row in db.select(
+      "SELECT watched,uri,rewatch,changed FROM letterboxd_views",
+    )) {
+      if (readCalendarDay(row['watched']) == null ||
+          row['uri'] is! String ||
+          row['changed'] is! int ||
+          !const {0, 1}.contains(row['rewatch'])) {
+        throw const FormatException('Invalid Letterboxd history.');
+      }
+    }
+  }
+  if (has('diary_notes') &&
+      db.select('''SELECT 1 FROM diary_notes n
+      WHERE typeof(n.changed) != 'integer' OR typeof(n.note) != 'text'
+      OR length(n.note) NOT BETWEEN 1 AND 500
+      OR NOT (
+        EXISTS(SELECT 1 FROM entries WHERE id=n.entry_id AND created=n.changed)
+        OR EXISTS(SELECT 1 FROM history WHERE id=n.entry_id AND changed=n.changed)
+        OR EXISTS(SELECT 1 FROM entry_diary WHERE entry_id=n.entry_id AND changed=n.changed)
+      ) LIMIT 1''').isNotEmpty) {
+    throw const FormatException('Invalid diary note in backup.');
   }
   if (has('preferences')) {
     final preferences = {
@@ -278,6 +313,14 @@ void _validateContent(Database db, [Iterable<String> tables = const []]) {
       TierBoard.read(row);
     }
   }
+  if (has('collection_comments') &&
+      db
+          .select(
+            "SELECT 1 FROM collection_comments WHERE typeof(comment)!='text' OR trim(comment)='' LIMIT 1",
+          )
+          .isNotEmpty) {
+    throw const FormatException('Invalid collection comment.');
+  }
   if (has('collection_rules')) {
     for (final row in db.select('SELECT data FROM collection_rules')) {
       FilterPreset.read(jsonDecode(row['data']) as Map<String, dynamic>);
@@ -290,9 +333,14 @@ bool _invalidLinks(Database db, Iterable<String> tables) {
     ('history', 'id', 'entries'),
     ('entry_activity', 'entry_id', 'entries'),
     ('entry_diary', 'entry_id', 'entries'),
+    ('diary_notes', 'entry_id', 'entries'),
+    ('letterboxd_views', 'entry_id', 'entries'),
     ('entry_backdrops', 'entry_id', 'entries'),
+    ('watch_queue', 'entry_id', 'entries'),
     ('collection_entries', 'entry_id', 'entries'),
     ('collection_entries', 'group_id', 'collection_groups'),
+    ('collection_comments', 'entry_id', 'entries'),
+    ('collection_comments', 'group_id', 'collection_groups'),
     ('collection_rules', 'group_id', 'collection_groups'),
     ('duel_votes', 'winner', 'entries'),
     ('duel_votes', 'loser', 'entries'),
@@ -480,6 +528,16 @@ String _date(int time) =>
     DateTime.fromMicrosecondsSinceEpoch(time, isUtc: true).toIso8601String();
 
 String _jsonExport(Database db) {
+  final notes = <String, List<Map<String, Object?>>>{};
+  for (final row in db.select(
+    '''SELECT n.* FROM diary_notes n JOIN entries e ON e.id=n.entry_id
+       WHERE e.deleted=0 ORDER BY n.changed''',
+  )) {
+    notes.putIfAbsent(row['entry_id'] as String, () => []).add({
+      'date': _date(row['changed'] as int),
+      'note': row['note'],
+    });
+  }
   final history = <String, List<Map<String, Object?>>>{};
   for (final row in db.select(
     '''SELECT h.id,h.changed,h.score FROM history h
@@ -518,6 +576,7 @@ String _jsonExport(Database db) {
           ...item.fields,
           'ratingHistory': history[item.id] ?? const [],
           'diary': diary[item.id] ?? const [],
+          'diaryNotes': notes[item.id] ?? const [],
         },
     ],
   });
@@ -560,6 +619,8 @@ Future<void> _csvExport(Database db, File file) async {
       'updated_at',
       'season',
       'duration_minutes',
+      'alternate_titles',
+      'other_seasons',
     ]);
     for (final item in _exportEntries(db)) {
       row([
@@ -581,8 +642,16 @@ Future<void> _csvExport(Database db, File file) async {
         item.source,
         _date(item.created),
         _date(item.updated),
-        item.season == 0 ? null : item.season,
+        item.season == specials
+            ? 'specials'
+            : item.season == 0
+            ? null
+            : item.season,
         item.minutes == 0 ? null : item.minutes,
+        item.alternateTitles,
+        item.otherSeasons.isEmpty
+            ? null
+            : jsonEncode(encodeSeasons(item.otherSeasons)),
       ]);
     }
     await writer.flush();

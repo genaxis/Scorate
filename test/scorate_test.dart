@@ -144,6 +144,8 @@ void main() {
       expect(find.text('Нет совпадений'), findsOneWidget);
       await tester.enterText(find.byType(TextField).first, 'кни');
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Книга'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Книга'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Редактировать'));

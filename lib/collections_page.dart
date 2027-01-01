@@ -3,8 +3,11 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import 'batch_picker.dart';
+import 'appearance.dart';
 import 'collection_store.dart';
+import 'collection_export.dart';
 import 'library.dart';
+import 'library_tools.dart';
 import 'local_cover.dart';
 import 'preferences.dart';
 
@@ -18,8 +21,21 @@ Future<int?> editCollection(
 );
 
 class CollectionsPage extends StatefulWidget {
-  const CollectionsPage(this.store, this.items, this.onOpen, {super.key});
+  const CollectionsPage(
+    this.store,
+    this.items,
+    this.onOpen, {
+    super.key,
+    this.initialGroup,
+    this.onEditRule,
+    required this.onQueue,
+    required this.prefs,
+  });
+  final int? initialGroup;
+  final ValueChanged<CollectionGroup>? onEditRule;
+  final ValueChanged<List<Entry>> onQueue;
   final CollectionStore store;
+  final Preferences prefs;
   final List<Entry> items;
   final ValueChanged<Entry> onOpen;
 
@@ -28,7 +44,7 @@ class CollectionsPage extends StatefulWidget {
 }
 
 class _CollectionsPageState extends State<CollectionsPage> {
-  int? active;
+  late int? active = widget.initialGroup;
   CollectionStore get store => widget.store;
 
   String groupLabel(CollectionGroup group) => group.rule != null
@@ -63,8 +79,8 @@ class _CollectionsPageState extends State<CollectionsPage> {
         title: Text(t('Удалить подборку?', 'Delete collection?')),
         content: Text(
           t(
-            '«${group.name}» будет удалена. Произведения останутся в библиотеке.',
-            '“${group.name}” will be deleted. Its entries will stay in the library.',
+            '«${group.name}» и её комментарии будут удалены. Произведения останутся в библиотеке.',
+            '“${group.name}” and its comments will be deleted. Entries will stay in your library.',
           ),
         ),
         actions: [
@@ -81,22 +97,26 @@ class _CollectionsPageState extends State<CollectionsPage> {
     );
     if (!mounted || confirmed != true) return;
     store.remove(group.id);
+    if (widget.prefs.pinnedGroup == group.id) widget.prefs.pinGroup(null);
     setState(() => active = null);
   }
 
   Widget cover(CollectionGroup group, {double size = 50}) {
     final bytes = group.hasCover ? store.cover(group.id) : null;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(4),
+      borderRadius: controlRadius,
       child: SizedBox.square(
         dimension: size,
         child: ColoredBox(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
           child: bytes == null
               ? Icon(
-                  group.franchise
+                  group.rule != null
+                      ? Icons.auto_awesome_outlined
+                      : group.franchise
                       ? Icons.account_tree_outlined
                       : Icons.collections_bookmark_outlined,
+                  color: context.accent,
                 )
               : Image.memory(
                   bytes,
@@ -137,19 +157,41 @@ class _CollectionsPageState extends State<CollectionsPage> {
                 )
               : ListView.separated(
                   itemCount: groups.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (_, i) {
                     final group = groups[i];
-                    return ListTile(
-                      leading: cover(group),
-                      title: Text(
-                        group.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                    final pinned = widget.prefs.pinnedGroup == group.id;
+                    return RowCard(
+                      highlight: pinned,
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 6,
+                        ),
+                        leading: cover(group),
+                        title: Text(
+                          group.name,
+                          style: Theme.of(context).textTheme.titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(groupLabel(group)),
+                        trailing: pinned
+                            ? Tooltip(
+                                message: t(
+                                  'Закреплено на главной',
+                                  'Pinned to Home',
+                                ),
+                                child: Icon(
+                                  Icons.push_pin,
+                                  color: context.accent,
+                                  size: 20,
+                                ),
+                              )
+                            : const Icon(Icons.chevron_right),
+                        onTap: () => setState(() => active = group.id),
                       ),
-                      subtitle: Text(groupLabel(group)),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: () => setState(() => active = group.id),
                     );
                   },
                 ),
@@ -158,45 +200,163 @@ class _CollectionsPageState extends State<CollectionsPage> {
     );
   }
 
+  Future<void> editComment(
+    CollectionGroup group,
+    Entry entry,
+    String? original,
+  ) async {
+    final t = context.tr;
+    var text = original ?? '';
+    String? error;
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, update) => AlertDialog(
+          insetPadding: const EdgeInsets.all(14),
+          scrollable: true,
+          title: Text(
+            entry.title,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 16,
+              children: [
+                Text(
+                  '${groupLabel(group)} · ${group.name}',
+                  style: TextStyle(color: ctx.muted),
+                ),
+                TextFormField(
+                  key: const ValueKey('collection-comment'),
+                  autofocus: true,
+                  initialValue: original,
+                  minLines: 4,
+                  maxLines: 10,
+                  decoration: InputDecoration(
+                    labelText: t('Комментарий', 'Comment'),
+                    alignLabelWithHint: true,
+                    helperText: original == null
+                        ? t(
+                            'Виден только в этой подборке.',
+                            'Only shown in this collection.',
+                          )
+                        : t(
+                            'Чтобы удалить, очистите поле и сохраните.',
+                            'Clear the field and save to delete.',
+                          ),
+                    helperMaxLines: 3,
+                    errorText: error,
+                    errorMaxLines: 3,
+                  ),
+                  onChanged: (value) => text = value,
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: Text(t('Отмена', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () {
+                try {
+                  store.saveComment(group.id, entry.id, text);
+                } catch (_) {
+                  update(
+                    () => error = t(
+                      'Не удалось сохранить комментарий. Попробуйте ещё раз.',
+                      'Could not save comment. Try again.',
+                    ),
+                  );
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: Text(t('Сохранить', 'Save')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted && saved == true) setState(() {});
+  }
+
   Widget detail(CollectionGroup group) {
     final t = context.tr;
-    final available = {for (final item in widget.items) item.id: item};
-    final entries =
-        group.rule?.apply(widget.items) ??
-        [for (final id in store.members(group.id)) ?available[id]];
-    if (group.rule == null && group.byYear) {
-      final positions = {
-        for (var i = 0; i < entries.length; i++) entries[i].id: i,
-      };
-      int year(Entry entry) =>
-          int.tryParse(
-            RegExp(r'^\d{4}').stringMatch(entry.year.trim()) ?? '',
-          ) ??
-          10000;
-      entries.sort((a, b) {
-        final byYear = year(a).compareTo(year(b));
-        return byYear == 0
-            ? positions[a.id]!.compareTo(positions[b.id]!)
-            : byYear;
-      });
-    }
+    final pinned = widget.prefs.pinnedGroup == group.id;
+    final rule = group.rule;
+    final summary = rule == null ? null : filterSummary(context, rule);
+    final dates = MaterialLocalizations.of(context);
+    String date(int time) =>
+        dates.formatShortDate(DateTime.fromMicrosecondsSinceEpoch(time));
+    final entries = store.entriesFor(group, widget.items);
+    final comments = store.comments(group.id);
 
     Widget tile(int index) {
       final entry = entries[index];
+      final comment = comments[entry.id];
       return ListTile(
         key: ValueKey(entry.id),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-        leading: Text('${index + 1}', style: TextStyle(color: context.muted)),
-        title: Text(entry.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-        subtitle: Text(
-          [
-            context.types[entry.category],
-            if (entry.year.isNotEmpty) entry.year,
-          ].join(' · '),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        leading: CircleAvatar(
+          radius: 17,
+          backgroundColor: context.accent.withValues(alpha: .1),
+          child: FittedBox(
+            child: Text(
+              '${index + 1}',
+              style: TextStyle(color: context.accent, fontSize: 14),
+            ),
+          ),
         ),
-        trailing: group.byYear || group.rule != null
-            ? null
-            : ReorderableDragStartListener(
+        title: Text(entry.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 6,
+          children: [
+            Text(
+              [
+                context.types[entry.category],
+                if (entry.year.isNotEmpty) entry.year,
+                if (rule?.minScore != null)
+                  '${t('Оценка', 'Rating')}: ${entry.score!.toStringAsFixed(1)}',
+                if (rule?.addedDays != null)
+                  '${t('Добавлено', 'Added')}: ${date(entry.created)}',
+                if (rule?.idleDays != null)
+                  '${t('Изменено', 'Updated')}: ${date(entry.updated)}',
+              ].join(' · '),
+            ),
+            if (comment != null)
+              Text(
+                comment,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.copyWith(height: 1.4),
+              ),
+          ],
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: comment == null
+                  ? t('Добавить комментарий', 'Add comment')
+                  : t('Изменить комментарий', 'Edit comment'),
+              icon: Icon(
+                comment == null
+                    ? Icons.add_comment_outlined
+                    : Icons.chat_bubble_outline,
+                size: 20,
+                color: comment == null ? context.muted : context.accent,
+              ),
+              onPressed: () => editComment(group, entry, comment),
+            ),
+            if (!group.byYear && rule == null)
+              ReorderableDragStartListener(
                 index: index,
                 child: Tooltip(
                   message: t(
@@ -212,6 +372,8 @@ class _CollectionsPageState extends State<CollectionsPage> {
                   ),
                 ),
               ),
+          ],
+        ),
         onTap: () => widget.onOpen(entry),
       );
     }
@@ -247,6 +409,18 @@ class _CollectionsPageState extends State<CollectionsPage> {
             ),
           ],
         ),
+        if (summary != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Tooltip(
+              message: summary,
+              child: Text(
+                summary,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
         if (group.description.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
@@ -260,12 +434,41 @@ class _CollectionsPageState extends State<CollectionsPage> {
           spacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
+            if (group.rule != null && widget.onEditRule != null)
+              TextButton.icon(
+                icon: const Icon(Icons.tune),
+                label: Text(t('Условия', 'Conditions')),
+                onPressed: () => widget.onEditRule!(group),
+              ),
             if (group.rule == null)
               TextButton.icon(
                 onPressed: () => selectEntries(group.id),
                 icon: const Icon(Icons.checklist),
                 label: Text(t('Состав подборки', 'Manage entries')),
               ),
+            if (entries.isNotEmpty)
+              IconButton(
+                tooltip: t('Экспорт подборки', 'Export collection'),
+                icon: const Icon(Icons.download_outlined),
+                onPressed: () =>
+                    showCollectionExport(context, group, entries, comments),
+              ),
+            if (entries.isNotEmpty)
+              IconButton(
+                tooltip: t('Добавить в очередь', 'Add to queue'),
+                icon: const Icon(Icons.playlist_add),
+                onPressed: () => widget.onQueue(entries),
+              ),
+            IconButton(
+              tooltip: pinned
+                  ? t('Открепить от главной', 'Unpin from Home')
+                  : t('Закрепить на главной', 'Pin to Home'),
+              icon: Icon(
+                pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                color: pinned ? context.accent : null,
+              ),
+              onPressed: () => widget.prefs.pinGroup(pinned ? null : group.id),
+            ),
             IconButton(
               tooltip: t('Изменить подборку', 'Edit collection'),
               onPressed: () => edit(group),
@@ -306,7 +509,7 @@ class _CollectionsPageState extends State<CollectionsPage> {
                             'No entries match the filter.',
                           )
                         : t(
-                            'Выбери произведения из библиотеки.',
+                            'Выберите произведения из библиотеки.',
                             'Select entries from the library.',
                           ),
                   ),

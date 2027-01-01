@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'library_filters.dart';
+import 'library.dart';
 
 class CollectionGroup {
   const CollectionGroup({
@@ -33,9 +34,42 @@ class CollectionStore {
       position INTEGER NOT NULL, PRIMARY KEY(group_id,entry_id))''');
     db.execute('''CREATE TABLE IF NOT EXISTS collection_rules(
       group_id INTEGER PRIMARY KEY, data TEXT NOT NULL)''');
+    // Smart collections have no membership rows. Keep comments across filter changes.
+    db.execute('''CREATE TABLE IF NOT EXISTS collection_comments(
+      group_id INTEGER NOT NULL, entry_id TEXT NOT NULL,
+      comment TEXT NOT NULL, PRIMARY KEY(group_id,entry_id))''');
   }
 
   final Database db;
+
+  Map<String, String> comments(int group) => {
+    for (final row in db.select(
+      'SELECT entry_id,comment FROM collection_comments WHERE group_id=?',
+      [group],
+    ))
+      row['entry_id'] as String: row['comment'] as String,
+  };
+
+  void saveComment(int group, String entry, String value) {
+    final text = value.trim();
+    if (text.isEmpty) {
+      db.execute(
+        'DELETE FROM collection_comments WHERE group_id=? AND entry_id=?',
+        [group, entry],
+      );
+      return;
+    }
+    db.execute(
+      '''INSERT INTO collection_comments(group_id,entry_id,comment)
+      SELECT g.id,e.id,? FROM collection_groups g, entries e
+      WHERE g.id=? AND e.id=? AND e.deleted=0
+      ON CONFLICT(group_id,entry_id) DO UPDATE SET comment=excluded.comment''',
+      [text, group, entry],
+    );
+    if (db.updatedRows == 0) {
+      throw StateError('Collection or entry unavailable');
+    }
+  }
 
   CollectionGroup _group(Row row) => CollectionGroup(
     id: row['id'],
@@ -129,6 +163,29 @@ class CollectionStore {
   List<String> members(int id) =>
       _positions(id, activeOnly: true).keys.toList();
 
+  List<Entry> entriesFor(CollectionGroup group, List<Entry> items) {
+    if (group.rule case final rule?) return rule.apply(items);
+    final available = {for (final item in items) item.id: item};
+    final entries = [for (final id in members(group.id)) ?available[id]];
+    if (group.byYear) {
+      final positions = {
+        for (var i = 0; i < entries.length; i++) entries[i].id: i,
+      };
+      int year(Entry entry) =>
+          int.tryParse(
+            RegExp(r'^\d{4}').stringMatch(entry.year.trim()) ?? '',
+          ) ??
+          10000;
+      entries.sort((a, b) {
+        final byYear = year(a).compareTo(year(b));
+        return byYear == 0
+            ? positions[a.id]!.compareTo(positions[b.id]!)
+            : byYear;
+      });
+    }
+    return entries;
+  }
+
   void _transaction(void Function() write) {
     db.execute('BEGIN IMMEDIATE');
     try {
@@ -191,6 +248,7 @@ class CollectionStore {
   });
 
   void remove(int id) => _transaction(() {
+    db.execute('DELETE FROM collection_comments WHERE group_id=?', [id]);
     db.execute('DELETE FROM collection_rules WHERE group_id=?', [id]);
     db.execute('DELETE FROM collection_entries WHERE group_id=?', [id]);
     db.execute('DELETE FROM collection_groups WHERE id=?', [id]);

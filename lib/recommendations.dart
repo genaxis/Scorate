@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
+import 'appearance.dart';
 import 'preferences.dart';
 
 const _aliases = {
@@ -16,6 +17,12 @@ const _aliases = {
   'боевик': 'action',
   'фэнтези': 'fantasy',
   'фантастика': 'science fiction',
+  'научная фантастика': 'science fiction',
+  'экшен': 'action',
+  'анимация': 'animation',
+  'биография': 'biography',
+  'стратегия': 'strategy',
+  'ролевая игра': 'rpg',
   'sci-fi': 'science fiction',
   'триллер': 'thriller',
   'ужасы': 'horror',
@@ -170,17 +177,36 @@ class Recommendations {
   }
 }
 
-List<Entry> similarEntries(Entry current, List<Entry> items) {
-  final features = Recommendations._features(
-    current,
+Set<(String, String)> _similarityKeys(Entry entry) {
+  final keys = Recommendations._features(
+    entry,
   ).keys.where((f) => f.$1 != 'category').toSet();
+  final credits = entry.credits.trim();
+  if (credits.isEmpty) return keys;
+  final labelled = RegExp(
+    r'^(?:автор[ы]?|режисс[её]р|студия|author|director|studio):\s*',
+    caseSensitive: false,
+  );
+  for (final part in credits.split(RegExp('[;·]'))) {
+    final value = part.trim();
+    if (labelled.hasMatch(value) ||
+        entry.source.startsWith('Open Library · ') ||
+        entry.source.startsWith('Steam · ')) {
+      for (final name in value.replaceFirst(labelled, '').split(',')) {
+        if (name.trim().isNotEmpty) keys.add(('creator', searchKey(name)));
+      }
+    }
+  }
+  return keys;
+}
+
+List<Entry> similarEntries(Entry current, List<Entry> items) {
+  final features = _similarityKeys(current);
   if (features.isEmpty) return [];
   final matches = <(Entry, double)>[];
   for (final item in items) {
     if (item.id == current.id) continue;
-    final other = Recommendations._features(
-      item,
-    ).keys.where((f) => f.$1 != 'category').toSet();
+    final other = _similarityKeys(item);
     final shared = features.intersection(other).length;
     if (shared > 0) {
       matches.add((
@@ -196,11 +222,17 @@ List<Entry> similarEntries(Entry current, List<Entry> items) {
         ? (b.$1.score ?? -1).compareTo(a.$1.score ?? -1)
         : similarity;
   });
-  return matches.take(4).map((match) => match.$1).toList();
+  return matches.take(12).map((match) => match.$1).toList();
 }
 
 class RecommendationsPage extends StatefulWidget {
-  const RecommendationsPage(this.items, this.onOpen, {super.key});
+  const RecommendationsPage(
+    this.items,
+    this.onOpen, {
+    super.key,
+    required this.onQueue,
+  });
+  final ValueChanged<List<Entry>> onQueue;
   final List<Entry> Function() items;
   final Future<void> Function(Entry) onOpen;
 
@@ -237,28 +269,15 @@ class _RecommendationsPageState extends State<RecommendationsPage> {
       ValueChanged<T?> change,
     ) => SizedBox(
       width: 185,
-      child: InputDecorator(
-        decoration: InputDecoration(labelText: label),
-        child: DropdownButtonHideUnderline(
-          child: DropdownButton<T>(
-            isDense: true,
-            isExpanded: true,
-            value: value,
-            hint: Text(t('Любой', 'Any')),
-            items: [
-              DropdownMenuItem<T>(child: Text(t('Любой', 'Any'))),
-              for (final (key, title) in options)
-                DropdownMenuItem(
-                  value: key,
-                  child: Text(title, overflow: TextOverflow.ellipsis),
-                ),
-            ],
-            onChanged: (next) => setState(() {
-              picked = null;
-              change(next);
-            }),
-          ),
-        ),
+      child: ControlMenu<T?>(
+        fieldWidth: 185,
+        tooltip: label,
+        selected: value,
+        options: [(null, t('Любой', 'Any')), ...options],
+        onSelected: (next) => setState(() {
+          picked = null;
+          change(next);
+        }),
       ),
     );
 
@@ -330,33 +349,46 @@ class _RecommendationsPageState extends State<RecommendationsPage> {
                 ],
               ),
               const SizedBox(height: 12),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: FilledButton.icon(
-                  onPressed: suggestions.isEmpty
-                      ? null
-                      : () {
-                          final alternatives = suggestions
-                              .where((match) => match.entry.id != picked)
-                              .take(4)
-                              .toList();
-                          setState(
-                            () => picked = alternatives.isEmpty
-                                ? suggestions.first.entry.id
-                                : alternatives[random.nextInt(
-                                        alternatives.length,
-                                      )]
-                                      .entry
-                                      .id,
-                          );
-                        },
-                  icon: const Icon(Icons.shuffle),
-                  label: Text(
-                    selected == null
-                        ? t('Предложить вариант', 'Suggest a pick')
-                        : t('Другой вариант', 'Pick another'),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  FilledButton.icon(
+                    onPressed: suggestions.isEmpty
+                        ? null
+                        : () {
+                            final alternatives = suggestions
+                                .where((match) => match.entry.id != picked)
+                                .take(4)
+                                .toList();
+                            setState(
+                              () => picked = alternatives.isEmpty
+                                  ? suggestions.first.entry.id
+                                  : alternatives[random.nextInt(
+                                          alternatives.length,
+                                        )]
+                                        .entry
+                                        .id,
+                            );
+                          },
+                    icon: const Icon(Icons.shuffle),
+                    label: Text(
+                      selected == null
+                          ? t('Предложить вариант', 'Suggest a pick')
+                          : t('Другой вариант', 'Pick another'),
+                    ),
                   ),
-                ),
+                  if (suggestions.isNotEmpty)
+                    TextButton.icon(
+                      onPressed: () => widget.onQueue([
+                        if (selected != null) selected.entry,
+                        for (final match in suggestions)
+                          if (match.entry.id != picked) match.entry,
+                      ]),
+                      icon: const Icon(Icons.playlist_add),
+                      label: Text(t('Добавить в очередь', 'Add to queue')),
+                    ),
+                ],
               ),
               if (selected != null) tile(selected, highlighted: true),
               const Divider(height: 24),

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'library.dart';
+import 'entry_indicators.dart';
 import 'preferences.dart';
 import 'appearance.dart';
 
@@ -21,7 +22,12 @@ class LibraryCard extends StatefulWidget {
     this.onSelected,
   });
 
-  static const captionHeight = 104.0;
+  static double captionHeight(BuildContext context, Preferences prefs) {
+    final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+    return (112 * scale + (prefs.density == InterfaceDensity.spacious ? 12 : 0))
+        .clamp(94.0, double.infinity);
+  }
+
   final Entry item;
   final Uint8List? image;
   final int coverPixels;
@@ -157,12 +163,15 @@ class _LibraryCardState extends State<LibraryCard> {
         ? (onCover ? Colors.white70 : context.muted)
         : prefs.score(context, score, onCover: onCover);
     final scheme = Theme.of(context).colorScheme;
-    final content = score == null
-        ? const Icon(Icons.star_border, size: 18)
-        : Text(
-            score.toStringAsFixed(1),
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-          );
+    final content = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: PersonalRating(
+        score,
+        prefs,
+        onCover: onCover,
+        style: const TextStyle(fontSize: 13),
+      ),
+    );
     if (ratingOpen) {
       final border = OutlineInputBorder(
         borderRadius: controlRadius,
@@ -170,8 +179,9 @@ class _LibraryCardState extends State<LibraryCard> {
           color: invalidRating ? scheme.error : scheme.primary,
         ),
       );
-      return SizedBox.square(
-        dimension: controlSize,
+      return SizedBox(
+        width: 62,
+        height: 36,
         child: CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.escape): cancelRating,
@@ -194,14 +204,15 @@ class _LibraryCardState extends State<LibraryCard> {
               keyboardType: const TextInputType.numberWithOptions(
                 decimal: true,
               ),
-              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
               decoration: InputDecoration(
+                isDense: true,
                 fillColor: scheme.surface,
                 contentPadding: const EdgeInsets.symmetric(horizontal: 2),
                 border: border,
                 enabledBorder: border,
                 focusedBorder: border,
-                hintText: '—',
+                hintText: '0–10',
               ),
             ),
           ),
@@ -212,20 +223,12 @@ class _LibraryCardState extends State<LibraryCard> {
       return SizedBox.square(
         key: const ValueKey('cover-rating'),
         dimension: controlSize,
-        child: Semantics(
-          label: context.tr('Личная оценка', 'Personal rating'),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: onCover ? coverControl : null,
-              borderRadius: controlRadius,
-            ),
-            child: Center(
-              child: DefaultTextStyle.merge(
-                style: TextStyle(color: color),
-                child: score == null ? const Text('—') : content,
-              ),
-            ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: onCover ? coverControl : null,
+            borderRadius: controlRadius,
           ),
+          child: Center(child: content),
         ),
       );
     }
@@ -245,23 +248,61 @@ class _LibraryCardState extends State<LibraryCard> {
 
   Widget cover(ColorScheme scheme) {
     final image = widget.image;
-    final placeholder = ColoredBox(
-      color: scheme.surfaceContainerHighest,
-      child: Center(
-        child: Icon(
-          switch (item.category) {
-            1 || 3 || 6 => Icons.tv_outlined,
-            7 => Icons.sports_esports_outlined,
-            8 => Icons.apps,
-            9 || 10 || 11 || 12 || 13 => Icons.auto_stories_outlined,
-            15 => Icons.album_outlined,
-            _ => Icons.movie_outlined,
-          },
-          size: widget.row ? 24 : 48,
-          color: scheme.onSurfaceVariant,
-        ),
-      ),
+    final tint = [
+      scheme.primary,
+      scheme.tertiary,
+      scheme.secondary,
+    ][item.category % 3];
+    final symbol = Icon(
+      categoryIcon(item.category),
+      size: widget.row ? 24 : 42,
+      color: tint,
     );
+    final placeholder = widget.row
+        ? Center(child: symbol)
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  Color.alphaBlend(
+                    tint.withValues(alpha: .17),
+                    scheme.surfaceContainerLow,
+                  ),
+                  scheme.surfaceContainerLow,
+                ],
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 46),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                spacing: 6,
+                children: [
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: CircleAvatar(
+                        radius: 38,
+                        backgroundColor: tint.withValues(alpha: .09),
+                        child: symbol,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    context.types[item.category].toUpperCase(),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: context.muted,
+                      letterSpacing: 1.1,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+          );
     final art = ColoredBox(
       color: scheme.surfaceContainerHighest,
       child: image == null
@@ -315,76 +356,63 @@ class _LibraryCardState extends State<LibraryCard> {
           if (widget.onSelected != null)
             Positioned(bottom: 8, right: 8, child: editButton(onCover: true)),
           if (item.total > 0)
-            Positioned(left: 0, right: 0, bottom: 0, child: progressBar()),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: EntryProgressBar(item, onCover: true),
+            ),
         ],
       ),
     );
   }
 
-  Widget progressBar() => LinearProgressIndicator(
-    value: (item.progress / item.total).clamp(0, 1),
-    color: context.accent,
-    backgroundColor: const Color(0x9e191b1d),
-    minHeight: 3,
-  );
-
-  Color statusColor(ColorScheme scheme) {
-    final dark = scheme.brightness == Brightness.dark;
-    return switch (item.status) {
-      1 || 5 => scheme.primary,
-      2 => Color(dark ? 0xff79d6a5 : 0xff236749),
-      3 => Color(dark ? 0xffe6bd77 : 0xff805719),
-      4 => scheme.error,
-      _ => scheme.onSurfaceVariant,
-    };
-  }
-
   Widget details(ThemeData theme) {
     final scheme = theme.colorScheme;
     final calculated = item.calculated;
+    final progress = entryProgress(context, item);
+    final tags = item.tags.isNotEmpty ? item.tags : item.genres;
     final metadata = [
       if (prefs.showYear && item.year.isNotEmpty) item.year,
-      if (item.season > 0) '${context.tr('Сезон', 'Season')} ${item.season}',
-      if (item.total > 0 || item.progress > 0)
-        item.total > 0 ? '${item.progress}/${item.total}' : '${item.progress}',
-    ];
-    final tags = item.tags.isNotEmpty ? item.tags : item.genres;
+      if (tags.isNotEmpty) tags,
+    ].join(' · ');
     final secondary = TextStyle(color: scheme.onSurfaceVariant, fontSize: 12);
     return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisAlignment: widget.row
+          ? MainAxisAlignment.center
+          : MainAxisAlignment.start,
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 2,
       children: [
-        Text(
-          item.title,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontSize: widget.row ? 16 : 17,
-            height: 1.12,
-            fontWeight: FontWeight.w700,
+        Tooltip(
+          message: item.title,
+          child: Text(
+            item.title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontSize: widget.row ? 16 : 17,
+              height: 1.12,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
-        if (metadata.isNotEmpty)
-          Text(
-            metadata.join(' · '),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: secondary,
+        if (progress != null)
+          Tooltip(
+            message: progress,
+            child: Text(
+              progress,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: secondary,
+            ),
           ),
         if (prefs.showStatus || calculated != null)
           Row(
             spacing: 6,
             children: [
               if (prefs.showStatus)
-                Expanded(
-                  child: Text(
-                    context.states[item.status],
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: secondary.copyWith(color: statusColor(scheme)),
-                  ),
-                ),
+                Expanded(child: EntryStatus(item.status, style: secondary)),
               if (calculated != null)
                 Tooltip(
                   message: context.tr('По критериям', 'Weighted rating'),
@@ -397,14 +425,14 @@ class _LibraryCardState extends State<LibraryCard> {
                 ),
             ],
           ),
-        if (tags.isNotEmpty)
+        if (metadata.isNotEmpty)
           Text(
-            tags,
+            metadata,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: secondary,
           ),
-        if (widget.row && item.total > 0) progressBar(),
+        if (widget.row && item.total > 0) EntryProgressBar(item),
       ],
     );
   }
@@ -415,15 +443,20 @@ class _LibraryCardState extends State<LibraryCard> {
     final scheme = theme.colorScheme;
     final row = widget.row;
     final caption = SizedBox(
-      height: LibraryCard.captionHeight,
+      height: LibraryCard.captionHeight(context, prefs),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: EdgeInsets.fromLTRB(
+          row ? 10 : 12,
+          row ? 0 : 6,
+          row ? 10 : 12,
+          0,
+        ),
         child: Row(
           spacing: 5,
           children: [
             if (row)
               ClipRRect(
-                borderRadius: BorderRadius.circular(3),
+                borderRadius: controlRadius,
                 child: SizedBox(width: 48, height: 70, child: cover(scheme)),
               ),
             Expanded(child: details(theme)),
@@ -436,17 +469,26 @@ class _LibraryCardState extends State<LibraryCard> {
       ),
     );
     return Material(
-      color: scheme.surfaceContainerLow,
+      color: widget.selected
+          ? Color.alphaBlend(
+              scheme.primary.withValues(alpha: .09),
+              scheme.surfaceContainerLow,
+            )
+          : scheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: prefs.cardStyle == LibraryCardStyle.square
+            ? BorderRadius.zero
+            : panelRadius,
         side: BorderSide(
           color: widget.selected
               ? scheme.primary
               : hovering
               ? Color.alphaBlend(
-                  scheme.onSurface.withValues(alpha: .1),
+                  scheme.primary.withValues(alpha: .48),
                   scheme.outlineVariant,
                 )
+              : prefs.cardStyle == LibraryCardStyle.flat
+              ? Colors.transparent
               : scheme.outlineVariant,
           width: widget.selected ? 2 : 1,
         ),

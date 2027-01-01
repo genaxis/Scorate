@@ -4,10 +4,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart' show ResultSet;
 
 import 'library.dart';
+import 'appearance.dart';
+import 'catalog.dart' show russianCredits, russianGenres;
+import 'entry_indicators.dart';
+import 'entry_runs.dart';
+import 'run_history.dart';
 import 'preferences.dart';
 import 'progress.dart';
 import 'recommendations.dart';
 import 'share_card.dart';
+import 'timeline.dart';
 
 class EntryDetails extends StatefulWidget {
   const EntryDetails({
@@ -18,6 +24,7 @@ class EntryDetails extends StatefulWidget {
     required this.onEdit,
     required this.related,
     required this.onOpenRelated,
+    this.onChanged,
   });
 
   final String id;
@@ -26,6 +33,7 @@ class EntryDetails extends StatefulWidget {
   final Future<void> Function(Entry) onEdit;
   final List<Entry> Function(Entry) related;
   final ValueChanged<Entry> onOpenRelated;
+  final VoidCallback? onChanged;
 
   @override
   State<EntryDetails> createState() => _EntryDetailsState();
@@ -62,34 +70,144 @@ class _EntryDetailsState extends State<EntryDetails> {
     final score = item.score;
     final calculated = item.calculated;
     final history = widget.library.history(item.id);
+    final notes = widget.library.eventNotes(item.id);
+    final diary = widget.library.diary(item.id, saveOrder: true);
+    final runs = entryRuns(diary, {
+      for (final row in history.reversed)
+        row['changed'] as int: (row['score'] as num?)?.toDouble(),
+    }, notes);
+    diary.sort((a, b) => a.time.compareTo(b.time));
+    final currentRun = runs.lastOrNull?.status == item.status
+        ? runs.last
+        : null;
+    final ratingTimes = history.map((row) => row['changed']).toSet();
     final similar = widget.related(item);
     final minutes = durationMinutes(item);
+    void refresh() {
+      widget.onChanged?.call();
+      if (mounted) setState(() => entry = widget.library.find(widget.id));
+    }
 
-    Widget section(String title, Widget content) => Padding(
-      padding: const EdgeInsets.only(top: 18),
+    Widget section(IconData icon, String title, Widget content) => Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: SectionCard(icon: icon, title: title, child: content),
+    );
+
+    Widget field(String title, String value) => Padding(
+      padding: const EdgeInsets.only(top: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 8,
+        spacing: 4,
         children: [
-          Text(title, style: theme.textTheme.titleLarge),
-          content,
+          Text(
+            title,
+            style: theme.textTheme.labelLarge?.copyWith(color: context.muted),
+          ),
+          SelectableText(
+            value,
+            style: theme.textTheme.bodyLarge?.copyWith(height: 1.45),
+          ),
         ],
       ),
     );
 
-    Widget rating(String label, double? value) => Column(
+    Widget heading(bool compact) => Column(
       crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 10,
       children: [
-        Text(label, style: TextStyle(color: scheme.onSurfaceVariant)),
-        Text(
-          value?.toStringAsFixed(1) ?? '—',
-          style: theme.textTheme.headlineSmall?.copyWith(
-            color: value == null ? null : widget.prefs.score(context, value),
-            fontWeight: FontWeight.w700,
+        SelectableText(
+          item.title,
+          key: const ValueKey('entry-title'),
+          style:
+              (compact
+                      ? theme.textTheme.headlineSmall
+                      : theme.textTheme.headlineMedium)
+                  ?.copyWith(fontWeight: FontWeight.w700, height: 1.15),
+        ),
+        EntryRatings(item, widget.prefs, compact: compact),
+      ],
+    );
+
+    final tracking = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (item.favorite)
+              const Icon(Icons.favorite, color: Color(0xffef454d), size: 17),
+            StatusBadge(item.status),
+            if (entryProgress(context, item) case final progress?)
+              Text(progress),
+          ],
+        ),
+        if (item.total > 0) EntryProgressBar(item, height: 6),
+        QuickProgress(
+          entry: item,
+          onComplete: () => completeAndRate(
+            context,
+            widget.library,
+            item,
+            refresh,
+            widget.prefs.undoSeconds,
+          ),
+          onChanged: (value, {restart = false}) => saveQuickProgress(
+            context,
+            widget.library,
+            item,
+            value,
+            refresh,
+            restart: restart,
+            undoSeconds: widget.prefs.undoSeconds,
           ),
         ),
       ],
     );
+
+    Widget summary(BuildContext context, BoxConstraints bounds) {
+      final compact = bounds.maxWidth < 590;
+      final poster = image == null
+          ? null
+          : ClipRRect(
+              borderRadius: controlRadius,
+              child: SizedBox(
+                width: compact ? bounds.maxWidth * .30 : 184,
+                child: AspectRatio(
+                  aspectRatio: 2 / 3,
+                  child: Image.memory(
+                    image,
+                    fit: BoxFit.contain,
+                    cacheWidth: 480,
+                    errorBuilder: (_, _, _) =>
+                        const Icon(Icons.broken_image_outlined),
+                  ),
+                ),
+              ),
+            );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 16,
+        children: [
+          Row(
+            spacing: compact ? 14 : 26,
+            children: [
+              ?poster,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 18,
+                  children: [heading(compact), if (!compact) tracking],
+                ),
+              ),
+            ],
+          ),
+          if (compact) tracking,
+        ],
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -140,7 +258,7 @@ class _EntryDetailsState extends State<EntryDetails> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: panelRadius,
                     child: Stack(
                       children: [
                         if (backdrop != null)
@@ -169,140 +287,132 @@ class _EntryDetailsState extends State<EntryDetails> {
                               ),
                             ),
                           ),
-                        ColoredBox(
-                          color: backdrop != null
-                              ? scheme.surface.withValues(alpha: .74)
-                              : image == null
-                              ? scheme.surfaceContainer
-                              : scheme.surface.withValues(alpha: .91),
-                          child: Padding(
-                            padding: const EdgeInsets.all(14),
-                            child: Row(
-                              spacing: 14,
-                              children: [
-                                if (image != null)
-                                  Flexible(
-                                    child: ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: 146,
-                                      ),
-                                      child: AspectRatio(
-                                        aspectRatio: 2 / 3,
-                                        child: Image.memory(
-                                          image,
-                                          fit: BoxFit.contain,
-                                          cacheWidth: 400,
-                                          errorBuilder: (_, _, _) => const Icon(
-                                            Icons.broken_image_outlined,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.centerLeft,
+                              end: Alignment.centerRight,
+                              colors: [
+                                if (backdrop == null && image == null)
+                                  Color.alphaBlend(
+                                    scheme.primary.withValues(alpha: .09),
+                                    scheme.surfaceContainerLow,
+                                  )
+                                else
+                                  scheme.surfaceContainer.withValues(
+                                    alpha: backdrop != null && image != null
+                                        ? .48
+                                        : .88,
                                   ),
-                                Expanded(
-                                  flex: 3,
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    spacing: 8,
-                                    children: [
-                                      Text(
-                                        [
-                                          context.types[item.category],
-                                          if (item.year.isNotEmpty) item.year,
-                                          if (minutes != null)
-                                            '$minutes ${t('мин', 'min')}',
-                                        ].join(' · '),
-                                        style: TextStyle(
-                                          color: scheme.onSurfaceVariant,
-                                        ),
-                                      ),
-                                      SelectableText(
-                                        item.title,
-                                        style: theme.textTheme.headlineSmall,
-                                      ),
-                                      Wrap(
-                                        spacing: 8,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        children: [
-                                          Text(context.states[item.status]),
-                                          if (item.favorite)
-                                            const Icon(
-                                              Icons.favorite,
-                                              color: Color(0xffef454d),
-                                              size: 16,
-                                            ),
-                                        ],
-                                      ),
-                                      if (item.total > 0 ||
-                                          item.progress > 0 ||
-                                          item.season > 0)
-                                        Text(
-                                          progressLabel(
-                                            context,
-                                            item.category,
-                                            item.tracking,
-                                          ),
-                                        ),
-                                      if (item.total > 0)
-                                        LinearProgressIndicator(
-                                          value: (item.progress / item.total)
-                                              .clamp(0, 1),
-                                        ),
-                                      Wrap(
-                                        spacing: 24,
-                                        runSpacing: 8,
-                                        children: [
-                                          rating(
-                                            t(
-                                              'Личная оценка',
-                                              'Personal rating',
-                                            ),
-                                            score,
-                                          ),
-                                          if (calculated != null)
-                                            rating(
-                                              t(
-                                                'По критериям',
-                                                'Weighted rating',
-                                              ),
-                                              calculated,
-                                            ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
+                                scheme.surfaceContainer.withValues(alpha: .92),
                               ],
+                              stops: backdrop == null && image == null
+                                  ? null
+                                  : const [0, .38],
                             ),
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.all(
+                              MediaQuery.sizeOf(context).width < 660 ? 16 : 24,
+                            ),
+                            child: LayoutBuilder(builder: summary),
                           ),
                         ),
                       ],
                     ),
                   ),
+                  if (runs.isNotEmpty)
+                    section(Icons.replay, switch (item.category) {
+                      7 => t('История прохождений', 'Playthrough history'),
+                      9 ||
+                      10 ||
+                      11 ||
+                      12 ||
+                      13 => t('История чтения', 'Reading history'),
+                      15 => t('История прослушиваний', 'Listening history'),
+                      8 || 14 => t('История впечатлений', 'Impressions'),
+                      _ => t('История просмотров', 'Watch history'),
+                    }, RunHistory(runs, item.category, widget.prefs)),
                   section(
-                    t('Дневник', 'Diary'),
-                    EntryDiary(widget.library.diary(item.id)),
+                    categoryIcon(item.category),
+                    t('О произведении', 'About'),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          [
+                            context.types[item.category],
+                            if (item.year.isNotEmpty) item.year,
+                            if (minutes != null) '$minutes ${t('мин', 'min')}',
+                          ].join(' · '),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            color: context.muted,
+                          ),
+                        ),
+                        if (item.releaseDate case final day?)
+                          field(
+                            t('Дата выхода', 'Release date'),
+                            MaterialLocalizations.of(
+                              context,
+                            ).formatShortDate(day),
+                          ),
+                        if (item.status == 0 && item.reminderDate != null)
+                          field(
+                            t('Напоминание', 'Reminder'),
+                            MaterialLocalizations.of(
+                              context,
+                            ).formatShortDate(item.reminderDate!),
+                          ),
+                        if (item.alternateTitles.isNotEmpty)
+                          field(
+                            t('Альтернативные названия', 'Alternative titles'),
+                            item.alternateTitles,
+                          ),
+                        if (item.description.isNotEmpty)
+                          field(t('Описание', 'Description'), item.description),
+                        if (item.genres.isNotEmpty)
+                          field(
+                            t('Жанры', 'Genres'),
+                            widget.prefs.lang == 'ru'
+                                ? russianGenres(item.genres)
+                                : item.genres,
+                          ),
+                        if (item.credits.isNotEmpty)
+                          field(
+                            t('Авторы и сведения', 'Credits and details'),
+                            widget.prefs.lang == 'ru' && item.category <= 6
+                                ? russianCredits(item.credits)
+                                : item.credits,
+                          ),
+                        if (item.tags.isNotEmpty)
+                          field(t('Теги', 'Tags'), item.tags),
+                      ],
+                    ),
                   ),
-                  if (item.description.isNotEmpty)
-                    section(
-                      t('Описание', 'Description'),
-                      SelectableText(item.description),
-                    ),
-                  if (item.genres.isNotEmpty)
-                    section(t('Жанры', 'Genres'), SelectableText(item.genres)),
-                  if (item.credits.isNotEmpty)
-                    section(
-                      t('Авторы и сведения', 'Credits and details'),
-                      SelectableText(item.credits),
-                    ),
                   if (item.notes.isNotEmpty)
-                    section(t('Заметки', 'Notes'), SelectableText(item.notes)),
-                  if (item.tags.isNotEmpty)
-                    section(t('Теги', 'Tags'), SelectableText(item.tags)),
+                    section(
+                      Icons.notes_outlined,
+                      t('Заметки', 'Notes'),
+                      SelectableText(item.notes),
+                    ),
+                  section(
+                    Icons.menu_book_outlined,
+                    t('Дневник', 'Diary'),
+                    EntryDiary(
+                      diary,
+                      started: currentRun?.start,
+                      finished: currentRun?.finish,
+                      notes: {
+                        for (final note in notes.entries)
+                          if (!ratingTimes.contains(note.key))
+                            note.key: note.value,
+                      },
+                      created: item.created,
+                    ),
+                  ),
                   if (item.criteria.isNotEmpty)
                     section(
+                      Icons.tune,
                       t('Критерии оценки', 'Rating criteria'),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -310,7 +420,9 @@ class _EntryDetailsState extends State<EntryDetails> {
                           for (final criterion in item.criteria.entries)
                             ListTile(
                               dense: true,
-                              contentPadding: EdgeInsets.zero,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
                               title: Text(criterion.key),
                               trailing: Text(
                                 '${criterion.value.first.toStringAsFixed(1)}  ·  ×${criterion.value.last}',
@@ -321,20 +433,32 @@ class _EntryDetailsState extends State<EntryDetails> {
                     ),
                   if (history.isNotEmpty)
                     section(
+                      Icons.history,
                       t('История личной оценки', 'Rating history'),
-                      RatingHistory(history, widget.prefs),
+                      RatingHistory(history, widget.prefs, notes: notes),
                     ),
                   if (similar.isNotEmpty)
                     section(
+                      Icons.auto_awesome_outlined,
                       t('Похожие произведения', 'Similar entries'),
                       Column(
                         children: [
                           for (final other in similar)
                             ListTile(
                               dense: true,
-                              contentPadding: EdgeInsets.zero,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
                               title: Text(other.title),
-                              subtitle: Text(context.types[other.category]),
+                              subtitle: Text(
+                                [
+                                  context.types[other.category],
+                                  if (other.year.isNotEmpty) other.year,
+                                  if (other.genres.isNotEmpty) other.genres,
+                                ].join(' · '),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                               trailing: const Icon(Icons.chevron_right),
                               onTap: () => widget.onOpenRelated(other),
                             ),
@@ -352,7 +476,13 @@ class _EntryDetailsState extends State<EntryDetails> {
 }
 
 class RatingHistory extends StatelessWidget {
-  const RatingHistory(this.history, this.prefs, {super.key});
+  const RatingHistory(
+    this.history,
+    this.prefs, {
+    super.key,
+    this.notes = const {},
+  });
+  final Map<int, String> notes;
   final ResultSet history;
   final Preferences prefs;
 
@@ -362,12 +492,15 @@ class RatingHistory extends StatelessWidget {
       for (final row in history)
         ListTile(
           dense: true,
-          contentPadding: EdgeInsets.zero,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
           title: Text(
             MaterialLocalizations.of(context).formatMediumDate(
               DateTime.fromMicrosecondsSinceEpoch(row['changed']),
             ),
           ),
+          subtitle: notes[row['changed']] == null
+              ? null
+              : Text(notes[row['changed']]!),
           trailing: Text(
             row['score']?.toStringAsFixed(1) ?? context.tr('Снята', 'Removed'),
             style: TextStyle(

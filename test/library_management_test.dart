@@ -40,6 +40,8 @@ void main() {
         cover: null,
       );
       collection.addMembers(group, [expired.id, kept.id]);
+      collection.saveComment(group, expired.id, 'Истекает');
+      collection.saveComment(group, kept.id, 'Остаётся');
       final board = rankings.createBoard('Топ');
       rankings.editBoard(
         board,
@@ -58,6 +60,7 @@ void main() {
       expect(library.history(expired.id), isEmpty);
       expect(library.diary(expired.id), isEmpty);
       expect(library.backdrop(expired.id), isNull);
+      expect(collection.comments(group), {kept.id: 'Остаётся'});
       expect(rankings.board(board)?.pool, [kept.id]);
       expect(rankings.duels().standings, isEmpty);
       expect(
@@ -101,6 +104,8 @@ void main() {
         cover: null,
       );
       collections.addMembers(group, [second.id, other.id]);
+      collections.saveComment(group, second.id, 'Второй');
+      collections.saveComment(group, first.id, 'Первый');
       final board = rankings.createBoard('Топ');
       rankings.editBoard(board, (board) => board.pool.add(second.id));
       rankings.vote(second.id, first.id);
@@ -113,6 +118,7 @@ void main() {
       expect(library.find(first.id)?.notes, 'Заметка');
       expect(library.find(first.id)?.score, 9);
       expect(collections.members(group), [first.id, other.id]);
+      expect(collections.comments(group), {first.id: 'Первый\n\nВторой'});
       expect(rankings.board(board)?.pool, [first.id]);
       expect(rankings.duels().standings[first.id]?.wins, 1);
       final trashed = library.trash().single;
@@ -163,6 +169,34 @@ void main() {
         2,
       ]);
       expect(library.trash().single.status, 0);
+    },
+  );
+  test(
+    'batch undo restores fields and removes its diary event, but skips later edits',
+    () {
+      final library = Library(sqlite3.openInMemory());
+      addTearDown(library.db.dispose);
+      final first = Entry(title: 'Первый', category: 0, status: 0);
+      final second = Entry(title: 'Второй', category: 0, favorite: false);
+      library.save(first);
+      library.save(second);
+
+      final update = library.updateSelected(
+        [first.id, second.id],
+        status: 2,
+        favorite: true,
+      );
+      expect(update.changes, hasLength(2));
+      expect(library.diary(first.id).last.tracking.status, 2);
+
+      library.toggleFavorite(second.id);
+      final undone = library.undoSelected(update);
+      expect(undone.skipped, 1);
+      expect(library.find(first.id)!.status, 0);
+      expect(library.find(first.id)!.favorite, false);
+      expect(library.diary(first.id), isEmpty);
+      expect(library.find(second.id)!.status, 2);
+      expect(library.find(second.id)!.favorite, false);
     },
   );
 }

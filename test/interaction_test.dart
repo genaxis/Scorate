@@ -23,6 +23,78 @@ Finder destination(String label) => find.byKey(
 
 void main() {
   configureStorage();
+  testWidgets(
+    'Settings search filters controls, clears with Escape and keeps jump targets',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final db = Library(sqlite3.openInMemory());
+      addTearDown(db.db.dispose);
+      await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+      await tester.pumpAndSettle();
+      await tester.tap(destination('Настройки'));
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey('settings-search'));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+      await tester.enterText(field, 'КАРТОЧЕК  размер');
+      await tester.pumpAndSettle();
+      expect(find.text('Размер карточек').hitTestable(), findsOneWidget);
+      expect(find.text('Стиль карточек'), findsNothing);
+      await tester.enterText(field, 'несуществующая настройка');
+      await tester.pumpAndSettle();
+      expect(find.text('Таких настроек нет'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('Интерфейс'), findsOneWidget);
+      await tester.enterText(field, 'тёмная');
+      await tester.pumpAndSettle();
+      expect(find.text('Тема'), findsOneWidget);
+      await tester.tap(find.byTooltip('Перейти к разделу'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(MenuItemButton, 'Оценки'));
+      await tester.pumpAndSettle();
+      expect(find.text('Шаблоны критериев').hitTestable(), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'Settings section menu keeps working after a narrow layout and a theme change',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final db = Library(sqlite3.openInMemory());
+      addTearDown(db.db.dispose);
+      await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+      await tester.pumpAndSettle();
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> jump(String label) async {
+        await tap(find.byTooltip('Перейти к разделу'));
+        final target = find.widgetWithText(MenuItemButton, label);
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tap(target);
+      }
+
+      await tap(destination('Настройки'));
+      await jump('Перенос библиотеки');
+      expect(find.text('Импорт CSV').hitTestable(), findsOneWidget);
+      await jump('Интерфейс');
+      await tap(find.text('Тёмная'));
+      await tap(find.text('Светлая').last);
+      await jump('Блоки главной');
+      expect(find.text('Настроить главную').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('Recommendations open from Home and a time limit filters plans', (
     tester,
   ) async {
@@ -51,7 +123,7 @@ void main() {
     await tap(find.text('Что выбрать сегодня?'));
     expect(find.text('Короткий фильм'), findsOneWidget);
     expect(find.text('Длинный фильм'), findsOneWidget);
-    await tap(find.byType(DropdownButton<int>).last);
+    await tap(find.widgetWithText(OutlinedButton, 'Любой').last);
     await tap(find.text('До 30 мин').last);
     expect(find.text('Длинный фильм'), findsNothing);
     await tap(find.text('Предложить вариант'));
@@ -145,7 +217,12 @@ void main() {
       await tester.pumpAndSettle();
       await tool('Сохранённые фильтры');
       await tap(find.text('Сохранить текущий'));
-      await tester.enterText(find.byType(TextField).last, 'Поиск');
+      await tester.enterText(find.byType(TextFormField), 'Поиск');
+      await tester.pumpAndSettle();
+      await tap(find.text('Сохранить'));
+      expect(find.byTooltip('Точное совпадение'), findsOneWidget);
+      await tap(find.byTooltip('Переименовать фильтр'));
+      await tester.enterText(find.byType(TextFormField), 'Переименованный');
       await tester.pumpAndSettle();
       await tap(find.text('Сохранить'));
       await tap(find.text('Закрыть'));
@@ -153,8 +230,12 @@ void main() {
       await tester.enterText(search, 'другое');
       await tester.pumpAndSettle();
       await tool('Сохранённые фильтры');
-      await tap(find.text('Поиск'));
-      expect(tester.widget<TextField>(search).controller!.text, 'найти');
+      await tap(find.byTooltip('Обновить текущими условиями'));
+      await tap(find.text('Обновить'));
+      await tap(find.text('Переименованный'));
+      expect(tester.widget<TextField>(search).controller!.text, 'другое');
+      await tester.enterText(search, 'найти');
+      await tester.pumpAndSettle();
 
       await tool('Автоматические подборки');
       await tap(find.text('Создать автоматическую подборку'));
@@ -265,6 +346,7 @@ void main() {
       await tap(find.text('Просмотр'));
       expect(find.byTooltip('Редактировать запись'), findsNothing);
       await tap(find.text('Мой сериал'));
+      await tap(find.text('Открыть страницу'));
       expect(find.text('Дневник'), findsOneWidget);
       expect(find.textContaining('Начало:'), findsOneWidget);
       expect(find.textContaining('Завершение:'), findsNothing);
@@ -354,7 +436,10 @@ void main() {
       }
 
       await tap('Сериалы');
+      await tester.ensureVisible(find.text('A').first);
+      await tester.pumpAndSettle();
       await tap('A');
+      await tap('Открыть страницу');
       expect(find.text('Запись библиотеки'), findsOneWidget);
       expect(find.text('Details'), findsOneWidget);
       await tap('Редактировать');
@@ -365,6 +450,8 @@ void main() {
         ['Drama', 'Catalogue', 'Details', 'Director', 'Personal'],
       );
       await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Закрыть панель'));
       await tester.pumpAndSettle();
       await tap('+  Добавить');
       await tester.enterText(find.byType(TextFormField).first, 'Z');
@@ -424,12 +511,23 @@ void main() {
     await tester.pumpAndSettle();
     final settings = tester.getCenter(destination('Настройки'));
     final library = tester.getCenter(destination('Библиотека'));
-    expect(settings.dy, lessThan(60));
-    expect(library.dy, settings.dy);
-    expect(library.dx, greaterThan(250));
     final home = tester.getCenter(destination('Главная'));
-    expect((home.dx + settings.dx) / 2, closeTo(640, 32));
-    expect(find.text('Scorate'), findsNothing);
+    expect(library.dx, lessThan(110));
+    expect(library.dx, settings.dx);
+    expect(home.dx, library.dx);
+    expect(home.dy, lessThan(library.dy));
+    expect(settings.dy, greaterThan(700));
+    expect(tester.getTopLeft(find.byType(TextField)).dy, lessThan(40));
+    await tester.tap(find.byTooltip('Свернуть меню'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(destination('Библиотека')).dx, lessThan(40));
+    expect(find.byTooltip('Библиотека'), findsOneWidget);
+    final reopened = Preferences(db);
+    addTearDown(reopened.dispose);
+    expect(reopened.compactMenu, isTrue);
+    await tester.tap(find.byTooltip('Развернуть меню'));
+    await tester.pumpAndSettle();
+    expect(tester.getCenter(destination('Библиотека')), library);
     expect(find.byIcon(Icons.auto_awesome), findsNothing);
     expect(find.text('Мой фильм'), findsOneWidget);
 
@@ -452,6 +550,67 @@ void main() {
       expect(tester.takeException(), isNull);
     }
   });
+
+  testWidgets(
+    'Details keep the rating and actions above metadata at both widths',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final db = Library(sqlite3.openInMemory());
+      addTearDown(db.db.dispose);
+      final item = Entry(
+        title: 'Путешествие к центру Земли',
+        category: 1,
+        season: 2,
+        progress: 3,
+        total: 10,
+        status: 1,
+        year: '2024',
+        score: 9.5,
+        favorite: true,
+        description: 'Описание сериала',
+        criteria: {
+          'Музыка': [8, 1],
+        },
+      );
+      final pixel = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAen63NgAAAAASUVORK5CYII=',
+      );
+      db.save(item, image: pixel, backdrop: pixel);
+      await tester.pumpWidget(Scorate(db, Directory.systemTemp));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(item.title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Открыть страницу'));
+      await tester.pumpAndSettle();
+      for (final size in [const Size(1280, 800), const Size(390, 844)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(Image), findsNWidgets(2));
+        final title = tester.getRect(find.byKey(const ValueKey('entry-title')));
+        final rating = tester.getRect(
+          find.byKey(const ValueKey('personal-score')),
+        );
+        final bar = tester.getRect(find.byType(LinearProgressIndicator));
+        final action = tester.getRect(find.text('+1 серия'));
+        expect(title.bottom, lessThan(rating.top));
+        expect(rating.bottom, lessThan(bar.top));
+        expect(bar.bottom, lessThan(action.top));
+        expect(
+          action.bottom,
+          lessThan(tester.getTopLeft(find.text('Описание')).dy),
+        );
+        expect(action.bottom, lessThan(size.height));
+      }
+      await tester.tap(find.text('+1 серия'));
+      await tester.pumpAndSettle();
+      expect(db.find(item.id)!.progress, 4);
+      expect(db.backdrop(item.id), pixel);
+      expect(db.cover(item.id), pixel);
+    },
+  );
 
   testWidgets('Cover fitting, corner swap, favourites and zoom are saved', (
     tester,
@@ -505,7 +664,8 @@ void main() {
     await tester.tap(destination('Настройки'));
     await tester.pumpAndSettle();
     final swap = find.text('Поменять оценку и сердце местами');
-    await tester.scrollUntilVisible(swap, 100);
+    await tester.ensureVisible(swap);
+    await tester.pumpAndSettle();
     await tester.tap(swap);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Заполнить'));
@@ -564,6 +724,40 @@ void main() {
         hasLength(1),
       );
       await tap('Снять выделение');
+      await tester.tap(find.text('Один фильм'));
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.tap(find.text('Один сериал'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('Выбрано: 2'), findsOneWidget);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('Открыть'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tap('Снять выделение');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('Выбрано: 2'), findsOneWidget);
+      await tap('Снять выделение');
+      final searchField = find.byType(TextField).first;
+      await tester.tap(searchField);
+      await tester.enterText(searchField, 'Один');
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('Выбрано: 0'), findsOneWidget);
+      await tester.enterText(searchField, '');
+      await tester.pumpAndSettle();
+      await tap('Просмотр');
+      await tap('Редактирование');
       await tester.tap(find.widgetWithText(TextButton, 'Фильмы'));
       await tester.pumpAndSettle();
       await tap('Выбрать показанные');
@@ -613,6 +807,8 @@ void main() {
       expect(find.text('Открыть статистику'), findsNothing);
 
       Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
         await tester.tap(finder);
         await tester.pumpAndSettle();
       }
@@ -668,11 +864,19 @@ void main() {
       store.reorder(group.id, [sequel.id, book.id]);
       await tap(destination('Коллекции'));
       await tap(find.text('Моя вселенная'));
+      await tap(find.byTooltip('Добавить комментарий').first);
+      await tester.enterText(
+        find.byKey(const ValueKey('collection-comment')),
+        'После пролога',
+      );
+      await tap(find.text('Сохранить'));
+      expect(store.comments(group.id), {sequel.id: 'После пролога'});
       expect(
         tester.getCenter(find.text('Продолжение игры')).dy,
         lessThan(tester.getCenter(find.text('Первая книга')).dy),
       );
       await tap(find.text('По году выпуска'));
+      expect(find.text('После пролога'), findsOneWidget);
       expect(
         tester.getCenter(find.text('Первая книга')).dy,
         lessThan(tester.getCenter(find.text('Продолжение игры')).dy),
@@ -690,9 +894,11 @@ void main() {
       await drag.up();
       await tester.pumpAndSettle();
       expect(store.members(group.id), [book.id, sequel.id]);
+      expect(store.comments(group.id), {sequel.id: 'После пролога'});
       await tap(find.byTooltip('Удалить подборку'));
       await tap(find.text('Удалить'));
       expect(store.all(), isEmpty);
+      expect(store.comments(group.id), isEmpty);
       expect(db.all(), hasLength(2));
     },
   );
@@ -717,7 +923,8 @@ void main() {
 
     await tap(destination('Настройки'));
     final ranges = find.text('Настроить диапазоны оценок');
-    await tester.scrollUntilVisible(ranges, 150);
+    await tester.ensureVisible(ranges);
+    await tester.pumpAndSettle();
     await tester.tap(ranges, kind: PointerDeviceKind.mouse);
     await tester.pumpAndSettle();
     expect(FocusManager.instance.highlightMode, FocusHighlightMode.touch);
@@ -855,7 +1062,9 @@ void main() {
       final settingsScroll = find
           .descendant(
             of: find.byType(Settings),
-            matching: find.byType(Scrollable),
+            matching: find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            ),
           )
           .first;
       final favourites = find.widgetWithText(SwitchListTile, 'Избранное');

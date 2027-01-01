@@ -207,6 +207,13 @@ class BatchRun {
     if (patch.isEmpty && bytes == null) {
       return imageFailed ? Outcome.failed : Outcome.same;
     }
+    if (patch.containsKey('title')) {
+      patch['alternateTitles'] = alternateNames(patch['title']!, [
+        entry.alternateTitles,
+        entry.title,
+        data.alternateTitles,
+      ]);
+    }
     if (data.source.isNotEmpty &&
         (choice != null ||
             entry.source.isEmpty ||
@@ -383,7 +390,7 @@ class _BatchDialogState extends State<BatchDialog> {
                         ? box.maxWidth / 2
                         : box.maxWidth,
                     child: CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                       dense: true,
                       controlAffinity: ListTileControlAffinity.leading,
                       title: Text(
@@ -405,7 +412,7 @@ class _BatchDialogState extends State<BatchDialog> {
           ),
           const Divider(height: 16),
           SwitchListTile(
-            contentPadding: EdgeInsets.zero,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
             value: emptyOnly,
             onChanged: (v) => setState(() => emptyOnly = v),
             title: Text(t('Только пустые поля', 'Only empty fields')),

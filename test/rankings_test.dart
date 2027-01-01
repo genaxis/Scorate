@@ -124,14 +124,16 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.runAsync(() async {
-      final written = directory
-          .watch(events: FileSystemEvent.modify)
-          .where((event) => event.path.endsWith('tier-list.png'))
-          .first
-          .timeout(const Duration(seconds: 5));
-      await tester.tap(find.text('Сохранить PNG'));
+      // On Windows a modify event can arrive before flush and close.
+      final button = tester.widget<TextButton>(
+        find.ancestor(
+          of: find.text('Сохранить PNG'),
+          matching: find.byWidgetPredicate((w) => w is TextButton),
+        ),
+      );
+      final written = (button.onPressed as Future<void> Function())();
       await tester.pumpAndSettle();
-      await written;
+      await written.timeout(const Duration(seconds: 10));
       final bytes = await output.readAsBytes();
       expect(bytes.take(8), [137, 80, 78, 71, 13, 10, 26, 10]);
     });

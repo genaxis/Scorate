@@ -57,28 +57,39 @@ class _DuelsState extends State<Duels> {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final image = widget.cover(entry.id);
-    const placeholder = Icon(Icons.bookmark_border, size: 32);
+    final placeholder = Icon(
+      categoryIcon(entry.category),
+      size: 30,
+      color: context.muted,
+    );
     return OutlinedButton(
       onPressed: () => vote(entry, other),
-      style: const ButtonStyle(
-        padding: WidgetStatePropertyAll(EdgeInsets.all(10)),
+      style: ButtonStyle(
+        shape: const WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: panelRadius),
+        ),
+        backgroundColor: WidgetStatePropertyAll(scheme.surfaceContainerLow),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(12)),
       ),
       child: Row(
         spacing: 12,
         children: [
-          SizedBox(
-            width: 66,
-            height: 94,
-            child: ColoredBox(
-              color: scheme.surfaceContainerHighest,
-              child: image == null
-                  ? placeholder
-                  : Image.memory(
-                      image,
-                      fit: BoxFit.cover,
-                      cacheWidth: 180,
-                      errorBuilder: (_, _, _) => placeholder,
-                    ),
+          ClipRRect(
+            borderRadius: controlRadius,
+            child: SizedBox(
+              width: 66,
+              height: 94,
+              child: ColoredBox(
+                color: scheme.surfaceContainerHighest,
+                child: image == null
+                    ? placeholder
+                    : Image.memory(
+                        image,
+                        fit: BoxFit.cover,
+                        cacheWidth: 180,
+                        errorBuilder: (_, _, _) => placeholder,
+                      ),
+              ),
             ),
           ),
           Expanded(
@@ -88,7 +99,9 @@ class _DuelsState extends State<Duels> {
               children: [
                 Text(
                   entry.title,
-                  style: theme.textTheme.titleMedium,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -102,9 +115,23 @@ class _DuelsState extends State<Duels> {
                   ),
                 ),
                 if (entry.score case final score?)
-                  Text(
-                    score.toStringAsFixed(1),
-                    style: TextStyle(color: widget.prefs.score(context, score)),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 4,
+                    children: [
+                      Icon(
+                        Icons.star_rounded,
+                        size: 18,
+                        color: widget.prefs.score(context, score),
+                      ),
+                      Text(
+                        score.toStringAsFixed(1),
+                        style: TextStyle(
+                          color: widget.prefs.score(context, score),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
                   ),
               ],
             ),
@@ -140,37 +167,44 @@ class _DuelsState extends State<Duels> {
     return ListView(
       padding: const EdgeInsets.only(bottom: 12),
       children: [
-        Text(
-          t('Что понравилось больше?', 'Which did you prefer?'),
-          style: Theme.of(context).textTheme.headlineSmall,
-        ),
-        Text(
-          t(
-            'Сравни оцениваемые произведения. Результаты дуэлей формируют отдельный топ и не меняют личные оценки.',
-            'Compare rated entries. Duels build a separate ranking and do not change your personal ratings.',
-          ),
-          style: TextStyle(color: context.muted),
-        ),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: DropdownButton<int>(
-            value: category,
-            borderRadius: controlRadius,
-            items: [
-              DropdownMenuItem(
-                value: -1,
-                child: Text(t('Все категории', 'All categories')),
+        SectionCard(
+          highlight: true,
+          icon: Icons.compare_arrows,
+          title: t('Что понравилось больше?', 'Which did you prefer?'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                t(
+                  'Выберите одно из двух произведений. У дуэлей отдельный рейтинг, личные оценки сохраняются.',
+                  'Compare rated entries. Duels build a separate ranking and do not change your personal ratings.',
+                ),
+                style: TextStyle(color: context.muted),
               ),
-              for (int i = 0; i < categories.length; i++)
-                DropdownMenuItem(value: i, child: Text(context.types[i])),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: ControlMenu<int>(
+                  selected: category,
+                  tooltip: t('Категория', 'Category'),
+                  label: category < 0
+                      ? t('Все категории', 'All categories')
+                      : context.types[category],
+                  options: [
+                    (-1, t('Все категории', 'All categories')),
+                    for (int i = 0; i < categories.length; i++)
+                      (i, context.types[i]),
+                  ],
+                  onSelected: (value) => setState(() {
+                    category = value;
+                    skipped.clear();
+                    previous = null;
+                  }),
+                ),
+              ),
             ],
-            onChanged: (value) => setState(() {
-              category = value!;
-              skipped.clear();
-              previous = null;
-            }),
           ),
         ),
+        const SizedBox(height: 12),
         if (pair == null) ...[
           Text(
             eligible < 2
@@ -225,19 +259,31 @@ class _DuelsState extends State<Duels> {
             ),
           ),
           Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton(
+            alignment: Alignment.center,
+            child: TextButton.icon(
+              icon: const Icon(Icons.skip_next_outlined),
               onPressed: () =>
                   setState(() => skipped.add(duelPair(pair.$1, pair.$2))),
-              child: Text(t('Пропустить', 'Skip')),
+              label: Text(t('Пропустить', 'Skip')),
             ),
           ),
         ],
-        const Divider(height: 26),
-        Text(
-          t('Личный топ по дуэлям', 'Personal duel ranking'),
-          style: Theme.of(context).textTheme.titleLarge,
+        const SizedBox(height: 12),
+        Row(
+          spacing: 8,
+          children: [
+            Icon(Icons.emoji_events_outlined, color: context.accent),
+            Expanded(
+              child: Text(
+                t('Личный топ по дуэлям', 'Personal duel ranking'),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
         ),
+        const SizedBox(height: 8),
         if (top.isEmpty)
           Text(
             t(
@@ -247,17 +293,30 @@ class _DuelsState extends State<Duels> {
             style: TextStyle(color: context.muted),
           ),
         for (int i = 0; i < top.length; i++)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: Text('${i + 1}'),
-            title: Text(top[i].title),
-            subtitle: Text(
-              t(
-                'Победы: ${history.standings[top[i].id]!.wins} · Поражения: ${history.standings[top[i].id]!.losses}',
-                'Wins: ${history.standings[top[i].id]!.wins} · Losses: ${history.standings[top[i].id]!.losses}',
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: RowCard(
+              highlight: i == 0,
+              child: ListTile(
+                leading: Text(
+                  '${i + 1}',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: i == 0 ? context.accent : context.muted,
+                  ),
+                ),
+                title: Text(top[i].title),
+                subtitle: Text(
+                  t(
+                    'Победы: ${history.standings[top[i].id]!.wins} · Поражения: ${history.standings[top[i].id]!.losses}',
+                    'Wins: ${history.standings[top[i].id]!.wins} · Losses: ${history.standings[top[i].id]!.losses}',
+                  ),
+                ),
+                trailing: Text(
+                  '${history.standings[top[i].id]!.points.round()}',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ),
             ),
-            trailing: Text('${history.standings[top[i].id]!.points.round()}'),
           ),
       ],
     );

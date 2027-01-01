@@ -35,9 +35,13 @@ int purgeTrash(Library library, RankingsStore rankings, DateTime cutoff) {
     for (final (table, key) in [
       ('history', 'id'),
       ('entry_diary', 'entry_id'),
+      ('diary_notes', 'entry_id'),
+      ('letterboxd_views', 'entry_id'),
       ('entry_activity', 'entry_id'),
       ('entry_backdrops', 'entry_id'),
+      ('watch_queue', 'entry_id'),
       ('collection_entries', 'entry_id'),
+      ('collection_comments', 'entry_id'),
       ('duel_votes', 'winner'),
       ('duel_votes', 'loser'),
     ]) {
@@ -68,6 +72,23 @@ bool mergeEntries(
       return false;
     }
     final data = {...kept.fields};
+    for (final key in ['releaseDate', 'reminderDate']) {
+      if (removed.fields.containsKey(key)) data[key] ??= removed.fields[key];
+    }
+    if (tracksSeasons(kept.category) && kept.category == removed.category) {
+      final saved = {
+        ...removed.otherSeasons,
+        if (removed.season != 0 || removed.progress > 0 || removed.total > 0)
+          removed.season: (progress: removed.progress, total: removed.total),
+        ...kept.otherSeasons,
+      }..remove(kept.season);
+      if (saved.isNotEmpty) data['otherSeasons'] = encodeSeasons(saved);
+    }
+    data['alternateTitles'] = alternateNames(kept.title, [
+      kept.alternateTitles,
+      removed.title,
+      removed.alternateTitles,
+    ]);
     for (final field in [
       'year',
       'description',
@@ -116,6 +137,24 @@ bool mergeEntries(
       [kept.id, removed.id],
     );
     db.execute('DELETE FROM collection_entries WHERE entry_id=?', [removed.id]);
+    db.execute(
+      '''INSERT INTO collection_comments(group_id,entry_id,comment)
+         SELECT group_id,?,comment FROM collection_comments WHERE entry_id=?
+         ON CONFLICT(group_id,entry_id) DO UPDATE SET
+           comment=collection_comments.comment || char(10,10) || excluded.comment
+         WHERE collection_comments.comment<>excluded.comment''',
+      [kept.id, removed.id],
+    );
+    db.execute('DELETE FROM collection_comments WHERE entry_id=?', [
+      removed.id,
+    ]);
+    db.execute(
+      '''INSERT INTO watch_queue(entry_id,position)
+      SELECT ?,position FROM watch_queue WHERE entry_id=?
+      ON CONFLICT(entry_id) DO UPDATE SET position=min(position,excluded.position)''',
+      [kept.id, removed.id],
+    );
+    db.execute('DELETE FROM watch_queue WHERE entry_id=?', [removed.id]);
     db.execute(
       '''INSERT OR IGNORE INTO entry_backdrops(entry_id,image)
         SELECT ?,image FROM entry_backdrops WHERE entry_id=?''',

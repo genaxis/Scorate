@@ -6,7 +6,15 @@ import 'preferences.dart';
 class EntryPicker extends StatefulWidget {
   final List<Entry> entries;
   final Set<String> initial;
-  const EntryPicker(this.entries, this.initial, {super.key});
+  final int? limit;
+  final String? title;
+  const EntryPicker(
+    this.entries,
+    this.initial, {
+    super.key,
+    this.limit,
+    this.title,
+  });
   @override
   State<EntryPicker> createState() => _EntryPickerState();
 }
@@ -19,18 +27,25 @@ class _EntryPickerState extends State<EntryPicker> {
     final t = context.tr;
     final types = context.types;
     final all = widget.entries;
+    final limit = widget.limit ?? all.length;
+    void add(Iterable<Entry> entries) => setState(() {
+      for (final entry in entries) {
+        if (ids.length >= limit) break;
+        ids.add(entry.id);
+      }
+    });
     final shown = query.isEmpty
         ? all
         : all
               .where(
-                (e) => '${e.title} ${e.year} ${types[e.category]} ${e.tags}'
-                    .toLowerCase()
-                    .contains(query),
+                (e) => searchKey(
+                  '${e.title} ${e.year} ${types[e.category]} ${e.tags}\n${e.alternateTitles}',
+                ).contains(query),
               )
               .toList();
     return AlertDialog(
       insetPadding: const EdgeInsets.all(14),
-      title: Text(t('Выбор записей', 'Select entries')),
+      title: Text(widget.title ?? t('Выбор записей', 'Select entries')),
       content: SizedBox(
         width: 540,
         height: 450,
@@ -39,7 +54,7 @@ class _EntryPickerState extends State<EntryPicker> {
           children: [
             TextField(
               autofocus: true,
-              onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
+              onChanged: (v) => setState(() => query = searchKey(v)),
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.search),
                 hintText: t(
@@ -52,9 +67,12 @@ class _EntryPickerState extends State<EntryPicker> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 TextButton(
-                  onPressed: () =>
-                      setState(() => ids.addAll(all.map((e) => e.id))),
-                  child: Text(t('Выбрать все', 'Select all')),
+                  onPressed: () => add(all),
+                  child: Text(
+                    all.length > limit
+                        ? t('Первые $limit', 'First $limit')
+                        : t('Выбрать все', 'Select all'),
+                  ),
                 ),
                 TextButton(
                   onPressed: () => setState(ids.clear),
@@ -62,8 +80,7 @@ class _EntryPickerState extends State<EntryPicker> {
                 ),
                 if (query.isNotEmpty && shown.isNotEmpty)
                   TextButton(
-                    onPressed: () =>
-                        setState(() => ids.addAll(shown.map((e) => e.id))),
+                    onPressed: () => add(shown),
                     child: Text(
                       '${t("Добавить найденные", "Add matches")} (${shown.length})',
                     ),
@@ -81,7 +98,13 @@ class _EntryPickerState extends State<EntryPicker> {
                         final e = shown[index];
                         return CheckboxListTile(
                           key: ValueKey(e.id),
-                          contentPadding: EdgeInsets.zero,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          selected: ids.contains(e.id),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                          ),
                           controlAffinity: ListTileControlAffinity.leading,
                           title: Text(
                             e.title,
@@ -92,26 +115,31 @@ class _EntryPickerState extends State<EntryPicker> {
                             join([
                               types[e.category],
                               e.year,
-                              e.credits,
+                              if (e.genres.isNotEmpty)
+                                e.genres
+                              else if (e.credits.isNotEmpty)
+                                e.credits.split('·').first,
                               e.tags,
                             ]),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
                           value: ids.contains(e.id),
-                          onChanged: (v) => setState(() {
-                            if (v!) {
-                              ids.add(e.id);
-                            } else {
-                              ids.remove(e.id);
-                            }
-                          }),
+                          onChanged: ids.length >= limit && !ids.contains(e.id)
+                              ? null
+                              : (v) => setState(() {
+                                  if (v!) {
+                                    ids.add(e.id);
+                                  } else {
+                                    ids.remove(e.id);
+                                  }
+                                }),
                         );
                       },
                     ),
             ),
             Text(
-              '${t("Выбрано", "Selected")}  ${ids.length} / ${all.length}',
+              '${t("Выбрано", "Selected")}  ${ids.length} / $limit',
               style: TextStyle(color: context.accent),
             ),
           ],
